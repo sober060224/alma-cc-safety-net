@@ -114,7 +114,7 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
     evaluateTool(toolName, args, cwd, sessionId) {
       const env = l();
       const ctx = cwdContext(cwd, env.paths);
-      const routeKind = toolName === 'EditHashline' ? 'path' : E(toolName);
+      const routeKind = toolName.toLowerCase() === 'edithashline' ? 'path' : E(toolName);
       const ex = p(toolName, args, { kind: routeKind }, ctx, null);
       const primary = runExtraction(ex, sessionId);
       if (primary.decision !== 'allow' || routeKind === 'path') return primary;
@@ -138,7 +138,7 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
 const EXTRA_PATH_KEYS = new Set([
   'source', 'source_file', 'source_path', 'old_path', 'oldpath',
   'destination', 'destination_path', 'new_path', 'target', 'target_path',
-  'dir', 'directory', 'dirpath', 'from', 'to',
+  'dir', 'directory', 'dirpath', 'from', 'to', 'files', 'paths',
 ]);
 
 function collectPathCandidates(args: Record<string, unknown>): string[] {

@@ -119,7 +119,7 @@ curl -X POST http://localhost:23001/api/plugins \
 
 **`cwd` 解析顺序：** `args.cwd` → `input.context.cwd` / `input.context.workspacePath` → Alma 服务进程的 `process.cwd()`。
 
-**审计位置：** `context.storagePath`（Windows 下 `%APPDATA%/alma/plugin-storage/alma-cc-safety-net/`）下的 `audit.jsonl`（每次评估含放行、以及 `run_script.unparsed-sh` 计数都会写）与 `last-decision.json`。 这里是今后**唯一**的审计去向：插件调用上游引擎时固定传 `getSessionId: () => null`，上游不再往 `~/.cc-safety-net/logs` 写自己的会话日志。此前已经存在的上游历史日志原样保留，不做删除或迁移。
+**审计位置：** `context.storagePath`（Windows 下 `%APPDATA%/alma/plugin-storage/alma-cc-safety-net/`）下的 `audit.jsonl`（每次至少有一个检查目标的评估都会写（含放行，以及 `run_script.unparsed-sh` 计数）；目标数为 0 的评估提前返回、不写目标审计记录）与 `last-decision.json`。这里是今后**唯一**的审计去向：插件调用上游引擎时固定传 `getSessionId: () => null`，上游不再往 `~/.cc-safety-net/logs` 写自己的会话日志。此前已经存在的上游历史日志原样保留，不做删除或迁移。
 
 ## 已知限制（运行时边界，非遗漏规则）
 
