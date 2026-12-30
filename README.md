@@ -1,53 +1,111 @@
 # alma-cc-safety-net
 
-Community Alma port of [**cc-safety-net**](https://github.com/kenryu42/cc-safety-net) (upstream by **J Liew**, MIT license).
+> Block destructive commands and secret-file access in Alma, with the exact upstream CC Safety Net v2.12.7 engine.
 
-It hooks Alma's `tool.willExecute` event and runs the upstream `cc-safety-net` `checkCommand({ command, cwd })` engine on **Bash** tool calls. Dangerous commands (like `git reset --hard`, `rm -rf /`) and secret-file reads (like `cat .env`) are cancelled **fail-closed**: if upstream denies, or if analysis throws an exception, the tool call is cancelled (`output.cancel = true`).
+[中文说明 / Chinese README](README.zh-CN.md)
 
-> This is an independent community port, not an official release of `cc-safety-net`.
+![CI](https://github.com/sober060224/alma-cc-safety-net/actions/workflows/ci.yml/badge.svg)
+![Release](https://img.shields.io/github/v/release/sober060224/alma-cc-safety-net)
+![License](https://img.shields.io/github/license/sober060224/alma-cc-safety-net)
+![Alma](https://img.shields.io/badge/Alma-plugin-8b5cf6)
 
-## Install (Alma)
+> **NOTE — Community port:** This is an independent, unofficial Alma port of [**cc-safety-net**](https://github.com/kenryu42/cc-safety-net) by **J Liew** (MIT). The upstream v2.12.7 engine is vendored unmodified under `vendor/cc-safety-net/`; this plugin adds the Alma `tool.willExecute` adapter.
 
-Alma has no `alma plugin install` CLI. Use either:
+## Features
 
-- **Desktop UI:** Settings → Plugins → Install, paste `https://github.com/sober060224/alma-cc-safety-net` and confirm.
-- **REST API:** `POST http://localhost:23001/api/plugins` with JSON `{"url":"https://github.com/sober060224/alma-cc-safety-net"}`.
+- **Shell command guard:** checks `Bash` (`shell: "auto"`) and `PowerShell` (`shell: "powershell"`) commands via the upstream command analyzer (`git reset --hard`, recursive forced deletes, destructive pipelines, etc.).
+- **Non-shell tool guard:** routes `Read`/`Write`/`Edit`/`MultiEdit`/`NotebookEdit`/`EditHashline`/`Glob`/`Grep`/`LS` and other tools through upstream's tool classification (`E(toolName)`: `patch` / `grep` / `glob` / `path` / `unknown`), protecting policy files (`.cc-safety-net/policy.json`), git metadata, and secret paths (`.env`, private keys, cloud credentials).
+- **`run_script` `sh()` guard:** extracts literal `sh("...")` / `sh('...')` / ``sh(`...`)`` string arguments from `run_script`'s `args.code` and checks each command string.
+- **Shared configuration with pi / upstream:** reads `CC_SAFETY_NET_HOME` (default `~/.cc-safety-net`), project-level `.cc-safety-net/policy.json`, custom rulebooks, and `CC_SAFETY_NET_LEVEL` / `CC_SAFETY_NET_STRICT` / `CC_SAFETY_NET_PARANOID*` / `CC_SAFETY_NET_PROJECT_TIGHTEN_ONLY`.
+- **Official failure semantics:** explicit `deny` decisions always block. Engine errors and dynamic-import failures **fail open** by default and are audited — matching upstream — unless `CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE=1` (or `true`) turns them fail-closed.
+- **Redacted audit trail & notifications:** appends `audit.jsonl` (redacted with upstream's secret redactor) and fires an Alma desktop notification containing `ruleId` and `reason` on every block.
+- **`/cc-safety-net` prompt command:** rewrites `/cc-safety-net` and `/cc-safety-net logs` into model instructions carrying the upstream official guide or a request to summarize recent audit entries.
 
-How installation works:
-- Alma downloads the `main` branch zip from GitHub and unpacks it into `~/.config/alma/plugins/alma-cc-safety-net`.
-- `manifest.json` is at the repository root and `main` is the default branch.
-- Upstream `cc-safety-net` (v2.12.7) is **vendored** under `vendor/cc-safety-net/` (`dist/api.js`, `dist/chunks/`, `LICENSE`, `package.json`). Alma does **not** run `npm install` — do not delete `vendor/`.
+## Demo
 
-### Avoid double-blocking
+Real behavior from tests against the vendored engine:
 
-If you previously installed the combined local plugin `alma-ponytail-safety` (or another plugin hooking `Bash` with `cc-safety-net`), disable it before using this one — otherwise Bash commands get checked twice.
+| Input | Result |
+|---|---|
+| `Bash` `git reset --hard` | Cancelled (`git.reset-hard`) |
+| `Read` `{"file_path": ".env"}` | Cancelled (`secret.basename.env`) |
+| `Write` / `Edit` `.cc-safety-net/policy.json` | Cancelled (`guard.policy-config`) |
+| `run_script` code `await sh("git reset --hard")` | Cancelled (`git.reset-hard`) |
+| `Read` `README.md` / `echo hello` | Allowed |
+
+**What the model actually sees on a block** (Alma's fixed message for `output.cancel = true`):
+
+```text
+Tool execution cancelled by plugin hook: Bash
+```
+
+Meanwhile the **user** gets a desktop notification with the full rule and reason, and the redacted record is appended to `audit.jsonl`:
+
+```json
+{"time":"2026-12-30T09:35:20.000Z","tool":"Bash","command":"git reset --hard","decision":"deny","ruleId":"git.reset-hard","reason":"git reset --hard destroys all uncommitted changes permanently. Use 'git stash' first.","cwd":"D:/repo","cwdSource":"fallback"}
+```
+
+## Install
+
+Alma downloads the `main` branch zip and unpacks it into `~/.config/alma/plugins/alma-cc-safety-net`. `manifest.json` is at the repo root and `vendor/` is committed (Alma does not run `npm install`).
+
+**Option A — REST API with a GitHub URL** (`sourcePath`, not `url`):
+
+```bash
+curl -X POST http://localhost:23001/api/plugins \
+  -H "Content-Type: application/json" \
+  -d '{"sourcePath":"https://github.com/sober060224/alma-cc-safety-net"}'
+```
+
+**Option B — Clone locally and install by local path:**
+
+```bash
+git clone https://github.com/sober060224/alma-cc-safety-net.git
+curl -X POST http://localhost:23001/api/plugins \
+  -H "Content-Type: application/json" \
+  -d '{"sourcePath":"/absolute/path/to/alma-cc-safety-net"}'
+```
+
+Or use **Settings → Plugins → Install** in the Alma desktop app with the GitHub URL.
+
+> **Avoid double-blocking:** If you run another `cc-safety-net` hook plugin for the same Alma instance (such as the older combined `alma-ponytail-safety`), disable its Bash guard or use only one safety plugin so commands are not checked twice.
+
+## Usage
+
+- **Protection scope:** `Bash` and `PowerShell` commands; non-shell file/search tools mapped by upstream `E()` (plus `EditHashline` → `path`); literal `sh(...)` calls inside `run_script`.
+- **Commands:**
+  - `alma-cc-safety-net.status` (via REST `/api/plugins/execute-command` with `{"commandId":"alma-cc-safety-net.status"}`, or the desktop command UI): returns `configHome`, `stateDir`, `vendorLoaded`, `blockOnHookFailure`, active `CC_SAFETY_NET_*` env vars, and the 10 most recent audit records.
+  - `/cc-safety-net` typed in chat: asks the model to explain CC Safety Net using the bundled upstream guide.
+  - `/cc-safety-net logs` typed in chat: asks the model to read `audit.jsonl` and summarize the last 15 entries.
 
 ## Configuration
 
-- Policy root directory is resolved by upstream `cc-safety-net` from `CC_SAFETY_NET_HOME` (if set in the environment Alma was launched with), otherwise `~/.cc-safety-net`.
-  - Policy / custom rules live under that root (`policy.json`, `rules/<name>/rulebook.json`, `rule.json`, plus project-level `.cc-safety-net/` files in the command `cwd`).
-  - Legacy `safety-net.json` is **not** read by the upstream library `checkCommand` code path.
-- **Working directory (`cwd`)** of a command: uses `args.cwd` from the Bash tool call if present, otherwise the Alma server process `process.cwd()`.
-- **State & audit directory**:
-  - Uses Alma's per-plugin `context.storagePath` (under Alma's `userData/plugin-storage/alma-cc-safety-net`); falls back to `context.globalStoragePath` or `~/.config/alma/cc-safety-net`.
-  - Every checked Bash command appends one JSON line to `audit.jsonl` and updates `last-decision.json` with `{ time, tool, command (truncated to 200 chars), kind, ruleId, reason }`.
+All official upstream environment variables work because the plugin invokes the upstream core evaluation pipeline with `l()` (which snapshots `process.env`):
 
-### Status command
+| Variable | Effect |
+|---|---|
+| `CC_SAFETY_NET_HOME` | User-level policy/rules root (default `~/.cc-safety-net`, containing `policy.json` and `rules/`). |
+| `CC_SAFETY_NET_LEVEL` | `standard` (default), `strict`, or `paranoid`. |
+| `CC_SAFETY_NET_STRICT` | Legacy strict toggle (`1`/`true`). |
+| `CC_SAFETY_NET_PARANOID`, `CC_SAFETY_NET_PARANOID_RM`, `CC_SAFETY_NET_PARANOID_INTERPRETERS` | Paranoid-level toggles. |
+| `CC_SAFETY_NET_PROJECT_TIGHTEN_ONLY` | Only allow project policy to tighten, never loosen, user policy. |
+| `CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE` | `1` or `true` switches engine errors / load failures from fail-open to fail-closed. |
 
-Registered command id: `alma-cc-safety-net.status` (listed as "CC Safety Net: Status"). It returns `configHome`, `stateDir`, `vendorLoaded`, and the 10 most recent audit records.
+**Project policy:** `<cwd>/.cc-safety-net/policy.json` and rulebooks apply per upstream semantics (upstream checks `policy.json` at the resolved `cwd` level).
 
-Via REST:
-```bash
-curl -X POST http://localhost:23001/api/plugins/execute-command \
-  -H "Content-Type: application/json" \
-  -d '{"commandId":"alma-cc-safety-net.status"}'
-```
+**Legacy filenames (corrected):** upstream's legacy config files are **`.safety-net.json`** (project) and **`~/.cc-safety-net/config.json`** (user), *not* `safety-net.json`. Legacy files are **not** read on the `checkCommand` / guard evaluation path; migrate them with `npx -y cc-safety-net rule migrate`.
 
-## Known limitations (v0.1.0)
+**Working directory (`cwd`):** resolved in order `args.cwd` (if present) → `input.context.workspacePath` / `cwd` (if a future Alma provides it) → fallback `process.cwd()` of the Alma server process. Set `CC_SAFETY_NET_HOME` explicitly when launching Alma if you want a non-default config root.
 
-- **Bash tool only:** `run_script` is intentionally **not** intercepted. Its `args.code` is a whole JavaScript program (which may call `sh(...)` internally), so embedded shell commands cannot be reliably extracted and checked with a single `command` string. `Read` / other file tools are also not covered by v1.
-- **Block reason not fed back to the model:** Alma's `output.cancel = true` only surfaces `Tool execution cancelled by plugin hook: Bash` to the model. Full `ruleId` / `reason` are recorded in `audit.jsonl` / `last-decision.json` and plugin logs; the model may otherwise retry with a rephrased command.
-- **Permissions schema vs runtime:** Alma's manifest lists `filesystem:read` / `filesystem:write` for writing local audit files; vendor loading and tool hooks run inside Alma's plugin runtime.
+**State & audit location:** `context.storagePath` (`%APPDATA%/alma/plugin-storage/alma-cc-safety-net/` on Windows), falling back to `context.globalStoragePath` or `~/.config/alma/cc-safety-net`. Files: `audit.jsonl` (append-only JSONL) and `last-decision.json`. Note that upstream's `ccsn logs` CLI reads upstream's own `.cc-safety-net/logs/...` directory, whereas this plugin writes its own plugin-state `audit.jsonl` (plus upstream's internal `z()` audit attempt, which only records non-allow outcomes through the upstream pipeline).
+
+## Known limitations
+
+- **Block reason is not returned to the model:** Alma's `output.cancel = true` hardcodes the tool error text `Tool execution cancelled by plugin hook: <tool>`. The model only sees that generic line and may retry a rephrased command; users must read notifications or `audit.jsonl` for `reason`/`ruleId`.
+- **`run_script` coverage is best-effort static extraction:** Only string literals in `sh("...")` are extracted. Dynamic expressions (`sh("rm -rf " + dir)`), template `${}` substitutions, variable indirection (`sh(cmd)`), or `execSync`/`almaTool("Bash", ...)` calls inside `code` are **not** checked — they fail open and are counted under `ruleId: "run_script.unparsed-sh"` in `audit.jsonl`. (Note: `almaTool("Bash", ...)` goes through Alma's `/api/tools/invoke` and therefore *does* pass through `tool.willExecute`.)
+- **`cwd` fallback:** `tool.willExecute`'s `context` carries `{threadId, messageId, source, ...}` with no workspace path, and Alma's Bash tool schema has no `cwd` argument. Commands are therefore evaluated against `process.cwd()` of the Alma server unless a thread/workspace cwd is supplied. In isolated threads or threads bound to a different workspace root, project-level `.cc-safety-net/policy.json` may resolve against the wrong directory.
+- **Non-blocking commands are not audited by upstream's CLI log viewer:** use the plugin `status` command or read `audit.jsonl` directly.
+- **Slash commands run a model turn:** Alma has no native slash-command interceptor; `/cc-safety-net` rewrites the user prompt in `chat.message.willSend` so the model answers it.
 
 ## Development
 
@@ -56,11 +114,11 @@ bun build main.ts --target node --format esm --outdir dist
 bun test
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same build and tests on GitHub Actions.
+CI (`.github/workflows/ci.yml`) runs `bun build` and `bun test` on every push/PR to `main`.
 
-## License & attribution
+## Credits and License
 
-MIT — see [LICENSE](LICENSE) and `vendor/cc-safety-net/LICENSE`.
+MIT — see [LICENSE](LICENSE) and [vendor/cc-safety-net/LICENSE](vendor/cc-safety-net/LICENSE).
 
-- Upstream `cc-safety-net` v2.12.7: Copyright (c) 2026 **J Liew**, https://github.com/kenryu42/cc-safety-net
+- Upstream **cc-safety-net** v2.12.7: Copyright (c) **J Liew** — https://github.com/kenryu42/cc-safety-net
 - Alma community port: `sober060224`
