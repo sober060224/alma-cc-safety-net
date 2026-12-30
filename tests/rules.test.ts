@@ -314,14 +314,16 @@ describe('upstream blocked-command and secret-protection rule families (engine-b
       ['Read', { file_path: 'server.pem' }, ''],
     ];
     try {
+      const missing: string[] = [];
       for (const [tool, args, expectedRule] of cases) {
+        const before = seam.audit().length;
         expect(await seam.run(tool, { ...args, cwd: proj })).toBe(true);
+        const rec = seam.audit().slice(before).find((r) => r.decision === 'deny');
+        const ruleId = rec?.ruleId ?? '<no-deny-record>';
+        const ok = !expectedRule || (expectedRule === 'rm' ? ruleId.startsWith('rm') : expectedRule === 'mkfs' ? ruleId.includes('mkfs') : ruleId === expectedRule);
+        if (!ok) missing.push(`${tool} ${JSON.stringify(args.command ?? args.file_path)} expected=${expectedRule} got=${ruleId}`);
       }
-      const denies = seam.audit().filter((r) => r.decision === 'deny');
-      for (const [, , expectedRule] of cases) {
-        if (!expectedRule) continue;
-        expect(denies.some((r) => (expectedRule === 'rm' ? r.ruleId?.startsWith('rm') : expectedRule === 'mkfs' ? r.ruleId?.includes('mkfs') : r.ruleId === expectedRule))).toBe(true);
-      }
+      expect(missing).toEqual([]);
     } finally { seam.close(); }
   });
 });
