@@ -158,6 +158,59 @@ describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
   });
 });
 
+describe('plugin entry tool.willExecute seam', () => {
+  async function setupSeam() {
+    const mod: any = await import('../main');
+    const dir = tempDir();
+    let hookFn: any = null;
+    const ctx = {
+      extensionPath: process.cwd(),
+      storagePath: dir,
+      logger: { info() {}, warn() {}, error() {} },
+      ui: { showNotification() {} },
+      events: {
+        on: (ev: string, fn: any) => {
+          if (ev === 'tool.willExecute') hookFn = fn;
+          return { dispose() {} };
+        },
+      },
+      commands: { register: () => ({ dispose() {} }) },
+    };
+    const sub = await mod.activate(ctx);
+    const run = async (input: any) => {
+      const out: any = {};
+      await hookFn(input, out);
+      return out.cancel === true;
+    };
+    const audit = () => readRecentAudit(dir, 50);
+    return { run, audit, close: () => sub.dispose() };
+  }
+
+  test('guards BASH, PowerShell and pwsh case-insensitively and cancels destructive commands', async () => {
+    const seam = await setupSeam();
+    try {
+      for (const tool of ['BASH', 'PowerShell', 'pwsh']) {
+        expect(await seam.run({ tool, args: { command: 'git reset --hard' }, context: {} })).toBe(true);
+      }
+      expect(seam.audit().filter((r) => r.decision === 'deny')).toHaveLength(3);
+    } finally {
+      seam.close();
+    }
+  });
+
+  test('extracts template-literal sh() and audits interpolated template sh() as unparsed', async () => {
+    const seam = await setupSeam();
+    try {
+      expect(await seam.run({ tool: 'run_script', args: { code: 'await sh(`git reset --hard`);' }, context: {} })).toBe(true);
+      const interpolated = await seam.run({ tool: 'run_script', args: { code: 'await sh(`echo ${flag}`);' }, context: {} });
+      expect(interpolated).toBe(false);
+      expect(seam.audit().some((r) => r.ruleId === 'run_script.unparsed-sh' && r.unparsedSh === 1)).toBe(true);
+    } finally {
+      seam.close();
+    }
+  });
+});
+
 function pathToFileUrl(p: string): string {
   const abs = path.resolve(p).replace(/\\/g, '/');
   return 'file://' + (abs.startsWith('/') ? '' : '/') + abs;
