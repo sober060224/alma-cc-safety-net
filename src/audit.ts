@@ -5,12 +5,15 @@ export interface AuditRecord {
   time: string;
   tool: string;
   command: string;
-  kind: 'allow' | 'deny';
+  decision: 'allow' | 'deny' | 'fail-open';
   ruleId: string | null;
   reason: string | null;
+  cwd?: string;
+  cwdSource?: string;
+  unparsedSh?: number;
 }
 
-export function summarizeCommand(command: string, max = 200): string {
+export function summarizeCommand(command: string, max = 500): string {
   return command.length > max ? command.slice(0, max) + '...' : command;
 }
 
