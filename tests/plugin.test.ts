@@ -354,3 +354,40 @@ describe('localRedact fallback (final review must-fix)', () => {
     expect(readRecentAudit(dir)[0].decision).toBe('fail-open');
   });
 });
+
+describe('ticket #7: suppress upstream session logs at plugin entry seam', () => {
+  test('tool.willExecute with threadId writes plugin audit only, no upstream logs', async () => {
+    const { activate, deactivate } = await import('../main');
+    const home = tempDir();
+    const storage = path.join(tempDir(), 'plugin-storage');
+    const prevAuditHome = process.env.CC_SAFETY_NET_AUDIT_HOME;
+    const prevCsnHome = process.env.CC_SAFETY_NET_HOME;
+    process.env.CC_SAFETY_NET_AUDIT_HOME = home;
+    process.env.CC_SAFETY_NET_HOME = path.join(home, 'cfg');
+    const handlers: Record<string, (input: any, output: any) => Promise<void>> = {};
+    try {
+      await activate({
+        extensionPath: process.cwd(),
+        storagePath: storage,
+        events: { on: (name: string, fn: any) => { handlers[name] = fn; return { dispose() {} }; } },
+        commands: { register: () => ({ dispose() {} }) },
+        logger: { warn() {}, info() {}, error() {} },
+      });
+      const out: any = {};
+      const cmd = ['git', 'reset', '--hard'].join(' ');
+      await handlers['tool.willExecute'](
+        { tool: 'Bash', args: { command: cmd }, context: { threadId: 'thread-t7-test' } },
+        out,
+      );
+      expect(out.cancel).toBe(true);
+      expect(readRecentAudit(storage).length).toBeGreaterThan(0);
+      expect(readRecentAudit(storage)[0].ruleId).toBe('git.reset-hard');
+      const upstreamLogs = path.join(home, '.cc-safety-net', 'logs');
+      expect(!fs.existsSync(upstreamLogs) || fs.readdirSync(upstreamLogs).length === 0).toBe(true);
+    } finally {
+      deactivate();
+      if (prevAuditHome === undefined) delete process.env.CC_SAFETY_NET_AUDIT_HOME; else process.env.CC_SAFETY_NET_AUDIT_HOME = prevAuditHome;
+      if (prevCsnHome === undefined) delete process.env.CC_SAFETY_NET_HOME; else process.env.CC_SAFETY_NET_HOME = prevCsnHome;
+    }
+  });
+});
