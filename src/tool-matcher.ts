@@ -26,7 +26,6 @@ const SHELL_TOOLS = new Map<string, ShellKind>([
 ]);
 
 const COMMAND_ARG_NAMES = ['command', 'script', 'cmd'];
-const CODE_ARG_NAMES = ['code', 'script'];
 
 export interface ExtractResult {
   targets: GuardTarget[];
@@ -87,6 +86,8 @@ const EXEC_CALL_NAMES = new Set(['sh', 'execSync', 'exec', 'spawnSync']);
 export function extractShCommands(code: string): { commands: string[]; unparsed: number } {
   const commands: string[] = [];
   let unparsed = 0;
+  const aliases = new Set<string>();
+  for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:globalThis\.)?sh\b/g)) aliases.add(m[1]);
   let i = 0;
   const n = code.length;
 
@@ -113,7 +114,10 @@ export function extractShCommands(code: string): { commands: string[]; unparsed:
       const prev = i > 0 ? code[i - 1] : '';
       let p = end;
       while (p < n && /\s/.test(code[p])) p++;
-      if (EXEC_CALL_NAMES.has(word) && prev !== '.' && /[A-Za-z0-9_$]/.test(prev) === false && code[p] === '(') {
+      const isIndirect = (EXEC_CALL_NAMES.has(word) && prev === '.') || (aliases.has(word) && prev !== '.');
+      const isBareExec = EXEC_CALL_NAMES.has(word) && prev !== '.';
+      if ((isBareExec || (word === 'alma' && prev !== '.') || isIndirect) && /[A-Za-z0-9_$]/.test(prev) === false && code[p] === '(') {
+        if (isIndirect) unparsed++;
         p++;
         while (p < n && /\s/.test(code[p])) p++;
         const expr = readStaticStringExpr(code, p);
@@ -121,17 +125,15 @@ export function extractShCommands(code: string): { commands: string[]; unparsed:
           let k = expr.end;
           while (k < n && /\s/.test(code[k])) k++;
           if (code[k] === ')' || (code[k] === ',' && (() => { let m = k + 1; while (m < n && /\s/.test(code[m])) m++; return code[m] === '{'; })())) {
-            commands.push(expr.value);
+            if (!isIndirect) commands.push(word === 'alma' ? `alma ${expr.value}` : expr.value);
             i = expr.end;
             continue;
           }
-          // Trailing `+ dynamicVar` or other non-literal operand: count once as unparsed.
-          unparsed++;
+          if (!isIndirect) unparsed++;
           i = expr.end;
           continue;
         }
-        // Starts with a template containing ${} or another dynamic expression: count once and skip string if literal-start.
-        unparsed++;
+        if (!isIndirect) unparsed++;
         if (code[p] === '"' || code[p] === "'" || code[p] === '`') {
           i = skipStringLoose(code, p);
         } else {

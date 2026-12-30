@@ -49,7 +49,7 @@ describe('tool-matcher', () => {
     const code = 'await sh("git status"); const r = sh(`cat .env`); sh(cmdVar); obj.sh("echo ignored"); // sh("rm -rf /")\n await sh("echo " + name);';
     const res = extractShCommands(code);
     expect(res.commands).toEqual(['git status', 'cat .env']);
-    expect(res.unparsed).toBe(2);
+    expect(res.unparsed).toBe(3); // sh(cmdVar), obj.sh(...) dot-call, and sh("echo " + name)
   });
 });
 
@@ -211,6 +211,57 @@ describe('plugin entry tool.willExecute seam', () => {
       seam.close();
     }
   });
+
+  test('blocks array-valued files/paths keys containing .env and allows safe arrays', async () => {
+    const seam = await setupSeam();
+    try {
+      expect(await seam.run({ tool: 'ReadManyFiles', args: { files: ['README.md', '.env'] }, context: {} })).toBe(true);
+      expect(await seam.run({ tool: 'ReadManyFiles', args: { paths: ['.env'] }, context: {} })).toBe(true);
+      expect(await seam.run({ tool: 'ReadManyFiles', args: { files: ['README.md'] }, context: {} })).toBe(false);
+      expect(seam.audit().filter((r) => r.ruleId === 'secret.basename.env' && r.decision === 'deny').length).toBeGreaterThanOrEqual(2);
+    } finally {
+      seam.close();
+    }
+  });
+
+  test('matches EditHashline path checks case-insensitively', async () => {
+    const seam = await setupSeam();
+    try {
+      for (const tool of ['EditHashline', 'edithashline', 'EdItHaShLiNe']) {
+        expect(await seam.run({ tool, args: { file_path: '.env' }, context: {} })).toBe(true);
+      }
+    } finally {
+      seam.close();
+    }
+  });
+
+  test('applies transparent_wrappers from a temporary CC_SAFETY_NET_HOME rule.json', async () => {
+    const home = tempDir();
+    fs.mkdirSync(path.join(home, 'rules'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'rules', 'rule.json'), JSON.stringify({
+      version: 1, rules: [], transparent_wrappers: ['rtk'],
+    }));
+    const prevHome = process.env.CC_SAFETY_NET_HOME;
+    try {
+      // Control: without user rule.json transparent_wrappers, wrapped dd is not seen as a command.
+      const emptyHome = tempDir();
+      process.env.CC_SAFETY_NET_HOME = emptyHome;
+      const plainSeam = await setupSeam();
+      try {
+        expect(await plainSeam.run({ tool: 'Bash', args: { command: 'rtk dd if=/dev/zero of=/dev/sda' }, context: {} })).toBe(false);
+      } finally { plainSeam.close(); }
+
+      process.env.CC_SAFETY_NET_HOME = home;
+      const seam = await setupSeam();
+      try {
+        expect(await seam.run({ tool: 'Bash', args: { command: 'rtk dd if=/dev/zero of=/dev/sda' }, context: {} })).toBe(true);
+        expect(seam.audit().some((r) => r.ruleId === 'dd.device-write' && r.decision === 'deny')).toBe(true);
+      } finally { seam.close(); }
+    } finally {
+      if (prevHome === undefined) delete process.env.CC_SAFETY_NET_HOME;
+      else process.env.CC_SAFETY_NET_HOME = prevHome;
+    }
+  });
 });
 
 function pathToFileUrl(p: string): string {
@@ -352,5 +403,42 @@ describe('localRedact fallback (final review must-fix)', () => {
     const persisted = fs.readFileSync(path.join(dir, 'audit.jsonl'), 'utf8') + fs.readFileSync(path.join(dir, 'last-decision.json'), 'utf8');
     for (const s of secrets) expect(persisted).not.toContain(s);
     expect(readRecentAudit(dir)[0].decision).toBe('fail-open');
+  });
+});
+
+describe('ticket #7: suppress upstream session logs at plugin entry seam', () => {
+  test('tool.willExecute with threadId writes plugin audit only, no upstream logs', async () => {
+    const { activate, deactivate } = await import('../main');
+    const home = tempDir();
+    const storage = path.join(tempDir(), 'plugin-storage');
+    const prevAuditHome = process.env.CC_SAFETY_NET_AUDIT_HOME;
+    const prevCsnHome = process.env.CC_SAFETY_NET_HOME;
+    process.env.CC_SAFETY_NET_AUDIT_HOME = home;
+    process.env.CC_SAFETY_NET_HOME = path.join(home, 'cfg');
+    const handlers: Record<string, (input: any, output: any) => Promise<void>> = {};
+    try {
+      await activate({
+        extensionPath: process.cwd(),
+        storagePath: storage,
+        events: { on: (name: string, fn: any) => { handlers[name] = fn; return { dispose() {} }; } },
+        commands: { register: () => ({ dispose() {} }) },
+        logger: { warn() {}, info() {}, error() {} },
+      });
+      const out: any = {};
+      const cmd = ['git', 'reset', '--hard'].join(' ');
+      await handlers['tool.willExecute'](
+        { tool: 'Bash', args: { command: cmd }, context: { threadId: 'thread-t7-test' } },
+        out,
+      );
+      expect(out.cancel).toBe(true);
+      expect(readRecentAudit(storage).length).toBeGreaterThan(0);
+      expect(readRecentAudit(storage)[0].ruleId).toBe('git.reset-hard');
+      const upstreamLogs = path.join(home, '.cc-safety-net', 'logs');
+      expect(!fs.existsSync(upstreamLogs) || fs.readdirSync(upstreamLogs).length === 0).toBe(true);
+    } finally {
+      deactivate();
+      if (prevAuditHome === undefined) delete process.env.CC_SAFETY_NET_AUDIT_HOME; else process.env.CC_SAFETY_NET_AUDIT_HOME = prevAuditHome;
+      if (prevCsnHome === undefined) delete process.env.CC_SAFETY_NET_HOME; else process.env.CC_SAFETY_NET_HOME = prevCsnHome;
+    }
   });
 });

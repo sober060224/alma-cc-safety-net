@@ -19,7 +19,6 @@ export function createToolGuard(deps: GuardDeps) {
     const extracted = extractGuardTargets(input);
     const { cwd, cwdSource } = resolveCwd(input?.args, input?.context);
     const toolName = String(input?.tool ?? 'unknown');
-    const sessionId = input?.context?.threadId ?? null;
     const env = deps.env ?? process.env;
 
     // Record unparsed sh() fragments in run_script for observability (never block on these).
@@ -45,8 +44,8 @@ export function createToolGuard(deps: GuardDeps) {
         const engine = deps.getEngine();
         redact = (s: string) => { try { return engine.redact(s); } catch { return localRedact(s); } };
         outcome = target.kind === 'command'
-          ? engine.evaluateCommand(target.label === 'run_script sh()' ? 'Bash' : toolName, target.command, target.shell, cwd, sessionId)
-          : engine.evaluateTool(target.tool, target.args, cwd, sessionId);
+          ? engine.evaluateCommand(target.label === 'run_script sh()' ? 'Bash' : toolName, target.command, target.shell, cwd)
+          : engine.evaluateTool(target.tool, target.args, cwd);
         // Wrap outcome strings through upstream redaction before persisting/notification.
         if (outcome.reason) outcome = { ...outcome, reason: redact(outcome.reason) };
         deps.audit({

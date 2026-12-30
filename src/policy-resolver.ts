@@ -11,8 +11,8 @@ export interface EvaluationOutcome {
 
 export interface LoadedEngine {
   // Run upstream guard on a command (shell mode: auto/posix/powershell) or non-shell tool input.
-  evaluateCommand: (toolName: string, command: string, shell: string, cwd: string, sessionId?: string | null) => EvaluationOutcome;
-  evaluateTool: (toolName: string, args: Record<string, unknown>, cwd: string, sessionId?: string | null) => EvaluationOutcome;
+  evaluateCommand: (toolName: string, command: string, shell: string, cwd: string) => EvaluationOutcome;
+  evaluateTool: (toolName: string, args: Record<string, unknown>, cwd: string) => EvaluationOutcome;
   redact: (text: string) => string;
   guide: string | null;
 }
@@ -54,14 +54,16 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
   }
   if (doc !== null && typeof doc.le !== 'string') throw new Error('vendor chunk is missing expected export: le');
 
-  function runExtraction(ex: any, sessionId: string | null | undefined): EvaluationOutcome {
+  function runExtraction(ex: any): EvaluationOutcome {
     const env = l(); // captures process.env (CC_SAFETY_NET_* incl. LEVEL/STRICT/PARANOID) at call time
     const blockOnFailure = isBlockOnHookFailure(env.env ? Object.fromEntries(env.env) : process.env);
     const failOpen = !blockOnFailure;
     try {
       const evaluation = z(env, ex, {
         guard: {},
-        audit: { agent: 'alma', getSessionId: () => sessionId ?? null, failOpen },
+        // Always pass null session id: upstream skips session audit writes when getSessionId() is empty.
+        // Plugin audit in context.storagePath is the sole audit destination.
+        audit: { agent: 'alma', getSessionId: () => null, failOpen },
       });
       const block = ue(evaluation, { includeEvidence: true });
       if (!block) return { decision: 'allow', ruleId: null, reason: null };
@@ -103,25 +105,25 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
   }
 
   return {
-    evaluateCommand(toolName, command, shell, cwd, sessionId) {
+    evaluateCommand(toolName, command, shell, cwd) {
       const env = l();
       const ctx = cwdContext(cwd, env.paths);
       const ex = p(toolName, { command }, { kind: 'command', shell }, ctx, command);
-      return runExtraction(ex, sessionId);
+      return runExtraction(ex);
     },
-    evaluateTool(toolName, args, cwd, sessionId) {
+    evaluateTool(toolName, args, cwd) {
       const env = l();
       const ctx = cwdContext(cwd, env.paths);
-      const routeKind = toolName === 'EditHashline' ? 'path' : E(toolName);
+      const routeKind = toolName.toLowerCase() === 'edithashline' ? 'path' : E(toolName);
       const ex = p(toolName, args, { kind: routeKind }, ctx, null);
-      const primary = runExtraction(ex, sessionId);
+      const primary = runExtraction(ex);
       if (primary.decision !== 'allow' || routeKind === 'path') return primary;
       // Engine route E() misses non-standard path keys (source/old_path/etc.) and tools it
       // classifies as 'unknown' (Move, Rename, Copy, EditFile, DeleteFile...). Re-check extracted
       // path values through upstream's path route so secret/policy/git rules apply uniformly.
       for (const candidate of collectPathCandidates(args)) {
         const extra = p(toolName, { file_path: candidate }, { kind: 'path' }, ctx, null);
-        const outcome = runExtraction(extra, sessionId);
+        const outcome = runExtraction(extra);
         if (outcome.decision !== 'allow') return outcome;
       }
       return primary;
@@ -136,7 +138,7 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
 const EXTRA_PATH_KEYS = new Set([
   'source', 'source_file', 'source_path', 'old_path', 'oldpath',
   'destination', 'destination_path', 'new_path', 'target', 'target_path',
-  'dir', 'directory', 'dirpath', 'from', 'to',
+  'dir', 'directory', 'dirpath', 'from', 'to', 'files', 'paths',
 ]);
 
 function collectPathCandidates(args: Record<string, unknown>): string[] {

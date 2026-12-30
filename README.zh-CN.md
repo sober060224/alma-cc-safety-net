@@ -47,7 +47,7 @@
 | 文件/路径工具 — 上游原生路由 | `Read`、`Write`、`Edit`、`MultiEdit`、`NotebookEdit`、`EditHashline`、`WriteFile`、`ReadFile`、`ReplaceFileContent`、`LS`、`ListDir`、`Glob`、`Grep` | `path`、`file_path`、`filePath`、`notebook_path`、`target_file`、`destination`、`edits[].file_path` 等引擎键；`Glob` 查 `pattern` 与 `path`；`Grep` 查 `path`（`pattern` 是搜索正则，不是路径） | 上游 `E()` 分类路由（`path` / `glob` / `grep`） |
 | 文件/路径工具 — 显式路径回退 | `EditFile`、`DeleteFile`、`Move`、`Rename`、`Copy` 以及其余非 shell 工具 | 上述标准键加 `source`、`source_file`、`source_path`、`old_path`、`oldpath`、`destination`、`destination_path`、`new_path`、`target`、`target_path`、`dir`、`directory`、`dirpath`、`from`、`to` 及嵌套 `edits[]` | 先走上游 `E()` 路由；若放行且路由非 `path`，把额外路径值逐一交给上游 `path` 路由复核 |
 | 补丁工具 | `apply_patch`、`Patch` | `patch`、`input`（上游补丁解析器） | 上游 `patch` 路由（`E()`）+ 路径回退 |
-| 代码执行工具 | `run_script`、`run_code` | `code` 或 `script` 中 `sh(...)`、`execSync(...)`、`exec(...)`、`spawnSync(...)` 的字面量及字面量 `+` 静态拼接（支持无 `${}` 的反引号） | 每条提取出的命令串按 shell 命令检查（`auto`） |
+| 代码执行工具 | `run_script`、`run_code` | `code` 或 `script` 中裸调用 `sh(...)`、`execSync(...)`、`exec(...)`、`spawnSync(...)` 的字面量及字面量 `+` 静态拼接（支持无 `${}` 的反引号），以及 `alma("subcmd")` 字面量（还原为 `alma subcmd`） | 每条提取出的命令串按 shell 命令检查（`auto`） |
 
 
 ## 效果示例
@@ -119,12 +119,12 @@ curl -X POST http://localhost:23001/api/plugins \
 
 **`cwd` 解析顺序：** `args.cwd` → `input.context.cwd` / `input.context.workspacePath` → Alma 服务进程的 `process.cwd()`。
 
-**审计位置：** `context.storagePath`（Windows 下 `%APPDATA%/alma/plugin-storage/alma-cc-safety-net/`）下的 `audit.jsonl`（每次评估含放行、以及 `run_script.unparsed-sh` 计数都会写）与 `last-decision.json`。
+**审计位置：** `context.storagePath`（Windows 下 `%APPDATA%/alma/plugin-storage/alma-cc-safety-net/`）下的 `audit.jsonl`（每次至少有一个检查目标的评估都会写（含放行，以及 `run_script.unparsed-sh` 计数）；目标数为 0 的评估提前返回、不写目标审计记录）与 `last-decision.json`。这里是今后**唯一**的审计去向：插件调用上游引擎时固定传 `getSessionId: () => null`，上游不再往 `~/.cc-safety-net/logs` 写自己的会话日志。此前已经存在的上游历史日志原样保留，不做删除或迁移。
 
 ## 已知限制（运行时边界，非遗漏规则）
 
 - **拦截原因不回传给模型：** Alma 只给模型看 `Tool execution cancelled by plugin hook: <tool>`，完整 `ruleId`/`reason` 请看桌面通知或 `audit.jsonl`。
-- **`run_script` 静态提取边界：** 只提取 `sh`/`execSync`/`exec`/`spawnSync` 中的字符串字面量及其 `+` 拼接。运行期变量（`sh(cmdVar)`、`sh("rm -rf " + dir)`、带 `${}` 模板）、间接别名调用（如 `cp.execSync(...)`）等无法静态求值的部分按 fail-open 放行，并在审计中以 `ruleId: "run_script.unparsed-sh"` 记录次数。
+- **`run_script` 静态提取边界：** 只把裸调用 `sh`/`execSync`/`exec`/`spawnSync` 中的字符串字面量及其 `+` 拼接直接作为 shell 命令送检；`alma("subcmd")` 字面量会还原为 `alma subcmd` 走同一套上游命令检查（因此 `alma("git reset --hard")` 会被拦截）。由于 `alma("...")` 整串会按命令行送检，参数里未加引号的危险词序列可能命中上游字符串级检查；把内部检索词用引号包起来即可避免这类误报。无法静态解析为受检命令串的调用——点号方法调用（`cp.execSync(...)`、`require("child_process").execSync(...)`）、局部函数别名（`const s = sh; s(...)`、`const s = globalThis.sh; s(...)`）以及运行期动态值（`sh(cmdVar)`、`sh("rm -rf " + dir)`、带 `${}` 模板）——一律 fail-open：只累加 unparsed 计数并写入 `decision: "allow"`、`ruleId: "run_script.unparsed-sh"` 的审计记录，不会仅因未解析而拦截。
 - **`cwd` 回退：** 当前 Alma 的 `tool.willExecute` context 不含工作区路径，若 `args.cwd` 也未传，项目级 `.cc-safety-net/policy.json` 会按 Alma 服务进程 `cwd` 解析。
 - **`/cc-safety-net` 仍需过一轮模型：** 在 `chat.message.willSend` 改写提示词（支持 `/cc-safety-net` 与 `/cc-safety-net logs`）。
 

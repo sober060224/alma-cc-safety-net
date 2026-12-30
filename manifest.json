@@ -1,7 +1,7 @@
 {
   "id": "alma-cc-safety-net",
   "name": "CC Safety Net",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Community Alma port of CC Safety Net: guards Bash/PowerShell commands, file/secret paths, and run_script sh() calls using the vendored upstream v2.12.7 engine.",
   "author": "sober060224",
   "main": "main.ts",
