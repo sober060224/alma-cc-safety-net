@@ -84,7 +84,7 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
         const isUnexpected = typeof ke === 'function' ? ke(err) : true;
         const block = ue(err.evaluation, { includeEvidence: ex?.route?.kind === 'command' });
         if (!block) return { decision: 'allow', ruleId: null, reason: null };
-        if (failOpen && (isUnexpected || block.hookFailure || block.reason)) {
+        if (failOpen && isUnexpected) {
           return {
             decision: 'fail-open',
             ruleId: block.ruleId ?? 'hook-failure',
