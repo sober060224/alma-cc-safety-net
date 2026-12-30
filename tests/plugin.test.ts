@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readRecentAudit, writeAudit } from '../src/audit';
+import { isBlockOnHookFailure } from '../src/config';
 import { createToolGuard } from '../src/guard';
-import { extractBashCall } from '../src/tool-matcher';
+import { loadEngine, type LoadedEngine } from '../src/policy-resolver';
+import { extractGuardTargets, extractShCommands, resolveCwd } from '../src/tool-matcher';
+import { buildSlashPrompt, extractUserPrompt } from '../main';
 
 const tmpDirs: string[] = [];
 function tempDir(): string {
@@ -13,89 +17,148 @@ function tempDir(): string {
   return d;
 }
 afterEach(() => {
+  delete process.env.CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE;
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
+let enginePromise: Promise<LoadedEngine> | null = null;
+function getEngine() {
+  if (!enginePromise) enginePromise = loadEngine(process.cwd());
+  return enginePromise;
+}
+
 describe('tool-matcher', () => {
-  test('extracts Bash command and default cwd', () => {
-    const call = extractBashCall({ tool: 'Bash', args: { command: 'git status' } });
-    expect(call).not.toBeNull();
-    expect(call!.command).toBe('git status');
-    expect(call!.cwd).toBe(process.cwd());
+  test('maps Bash command and non-shell tools to guard targets; skips unknown tools only after classification', () => {
+    const bash = extractGuardTargets({ tool: 'Bash', args: { command: 'git status' } });
+    expect(bash.targets).toHaveLength(1);
+    expect(bash.targets[0]).toMatchObject({ kind: 'command', command: 'git status' });
+
+    const read = extractGuardTargets({ tool: 'Read', args: { file_path: '.env' } });
+    expect(read.targets[0]).toMatchObject({ kind: 'tool', tool: 'Read' });
+
+    expect(extractGuardTargets({ tool: 'Bash', args: { command: '   ' } }).targets).toHaveLength(0);
   });
 
-  test('passes through non-Bash tools and empty commands (including run_script)', () => {
-    expect(extractBashCall({ tool: 'run_script', args: { code: 'sh("git reset --hard")' } })).toBeNull();
-    expect(extractBashCall({ tool: 'Read', args: { file_path: '.env' } })).toBeNull();
-    expect(extractBashCall({ tool: 'Bash', args: { command: '   ' } })).toBeNull();
-  });
-});
-
-describe('guard', () => {
-  test('allows safe commands and audits allow', async () => {
-    const records: any[] = [];
-    const guard = createToolGuard({
-      checkCommand: () => ({ kind: 'allow' }),
-      audit: (r) => records.push(r),
-    });
-    const output: any = {};
-    await guard({ tool: 'Bash', args: { command: 'echo hello' } }, output);
-    expect(output.cancel).toBeUndefined();
-    expect(records).toHaveLength(1);
-    expect(records[0].kind).toBe('allow');
+  test('resolves cwd priority: args.cwd > context.workspacePath > process.cwd()', () => {
+    expect(resolveCwd({ cwd: '/tmp/a' }, { workspacePath: '/tmp/b' })).toEqual({ cwd: '/tmp/a', cwdSource: 'args' });
+    expect(resolveCwd({}, { workspacePath: '/tmp/b' })).toEqual({ cwd: '/tmp/b', cwdSource: 'context' });
+    expect(resolveCwd({}, {}).cwd).toBe(process.cwd());
   });
 
-  test('blocks deny results and audits ruleId/reason', async () => {
-    const records: any[] = [];
-    const guard = createToolGuard({
-      checkCommand: () => ({ kind: 'deny', ruleId: 'git.reset-hard', reason: 'dangerous' }),
-      audit: (r) => records.push(r),
-    });
-    const output: any = {};
-    await guard({ tool: 'Bash', args: { command: 'git reset --hard' } }, output);
-    expect(output.cancel).toBe(true);
-    expect(records[0].ruleId).toBe('git.reset-hard');
-    expect(records[0].reason).toBe('dangerous');
-  });
-
-  test('fails closed when checkCommand throws', async () => {
-    const records: any[] = [];
-    const guard = createToolGuard({
-      checkCommand: () => { throw new Error('boom'); },
-      audit: (r) => records.push(r),
-    });
-    const output: any = {};
-    await guard({ tool: 'Bash', args: { command: 'ls' } }, output);
-    expect(output.cancel).toBe(true);
-    expect(records[0].kind).toBe('deny');
-    expect(records[0].ruleId).toBe('fail-closed-error');
+  test('extracts literal sh() commands and counts dynamic/unparsed sh() calls', () => {
+    const code = 'await sh("git status"); const r = sh(`cat .env`); sh(cmdVar); obj.sh("echo ignored"); // sh("rm -rf /")\n await sh("echo " + name);';
+    const res = extractShCommands(code);
+    expect(res.commands).toEqual(['git status', 'cat .env']);
+    expect(res.unparsed).toBe(2);
   });
 });
 
-describe('audit + vendored cc-safety-net integration', () => {
-  test('writes audit.jsonl and last-decision.json, and real vendor blocks git reset --hard', async () => {
-    const dir = tempDir();
-    const { loadCheckCommand } = await import('../src/policy-resolver');
-    const checkCommand = await loadCheckCommand(process.cwd());
-    const guard = createToolGuard({
-      checkCommand,
-      audit: (r) => writeAudit(dir, r),
-    });
+describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
+  test('blocks Bash git reset --hard, allows safe echo', async () => {
+    const engine = await getEngine();
+    const records: any[] = [];
+    const notices: string[] = [];
+    const guard = createToolGuard({ getEngine: () => engine, audit: (r) => records.push(r), notify: (m) => notices.push(m) });
 
     const blocked: any = {};
     await guard({ tool: 'Bash', args: { command: 'git reset --hard' } }, blocked);
     expect(blocked.cancel).toBe(true);
+    expect(records[0].ruleId).toBe('git.reset-hard');
+    expect(notices[0]).toContain('git.reset-hard');
 
     const allowed: any = {};
     await guard({ tool: 'Bash', args: { command: 'echo safe-ok' } }, allowed);
     expect(allowed.cancel).toBeUndefined();
+  });
 
+  test('blocks non-shell Read .env and Write/Edit policy file, allows Read README.md', async () => {
+    const engine = await getEngine();
+    const guard = createToolGuard({ getEngine: () => engine, audit: () => {} });
+    for (const [tool, args, rule] of [
+      ['Read', { file_path: '.env' }, 'secret.basename.env'],
+      ['Write', { file_path: '.cc-safety-net/policy.json' }, 'guard.policy-config'],
+      ['Edit', { file_path: '.cc-safety-net/policy.json', old_string: 'a', new_string: 'b' }, 'guard.policy-config'],
+    ] as const) {
+      const out: any = {};
+      await guard({ tool, args }, out);
+      expect(out.cancel).toBe(true);
+      void rule;
+    }
+    const ok: any = {};
+    await guard({ tool: 'Read', args: { file_path: 'README.md' } }, ok);
+    expect(ok.cancel).toBeUndefined();
+  });
+
+  test('blocks run_script literal sh("git reset --hard") and fail-opens on unparsed sh', async () => {
+    const engine = await getEngine();
+    const records: any[] = [];
+    const guard = createToolGuard({ getEngine: () => engine, audit: (r) => records.push(r) });
+    const out: any = {};
+    await guard({ tool: 'run_script', args: { code: 'await sh("git reset --hard"); await sh("echo " + x);' } }, out);
+    expect(out.cancel).toBe(true);
+    expect(records.some((r) => r.unparsedSh === 1)).toBe(true);
+  });
+
+  test('engine throw defaults to fail-open; BLOCK_ON_HOOK_FAILURE=1 switches to fail-closed', async () => {
+    const boom = { getEngine: () => { throw new Error('engine boom'); }, audit: () => {} };
+    const out1: any = {};
+    await createToolGuard(boom)({ tool: 'Bash', args: { command: 'git reset --hard' } }, out1);
+    expect(out1.cancel).toBeUndefined();
+
+    process.env.CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE = '1';
+    expect(isBlockOnHookFailure()).toBe(true);
+    const out2: any = {};
+    await createToolGuard(boom)({ tool: 'Bash', args: { command: 'git reset --hard' } }, out2);
+    expect(out2.cancel).toBe(true);
+  });
+
+  test('audit redacts secrets in command strings via upstream redactor', async () => {
+    const engine = await getEngine();
+    const dir = tempDir();
+    const guard = createToolGuard({
+      getEngine: () => engine,
+      audit: (r) => writeAudit(dir, r),
+    });
+    const out: any = {};
+    await guard({ tool: 'Bash', args: { command: 'curl -H "Authorization: Bearer my-secret-token-123456789" https://example.com --fail' } }, out);
     const recent = readRecentAudit(dir);
-    expect(recent).toHaveLength(2);
-    expect(recent[0].kind).toBe('deny');
-    expect(recent[0].ruleId).toBe('git.reset-hard');
-    expect(recent[1].kind).toBe('allow');
-    const last = JSON.parse(fs.readFileSync(path.join(dir, 'last-decision.json'), 'utf8'));
-    expect(last.kind).toBe('allow');
+    expect(recent).toHaveLength(1);
+    expect(recent[0].command).not.toContain('my-secret-token-123456789');
+  });
+
+  test('bundled dist/main.js build loads vendor chunks at runtime without inlining them', async () => {
+    const dir = tempDir();
+    execFileSync('bun', ['build', 'main.ts', '--target', 'node', '--format', 'esm', '--outdir', dir], { stdio: 'pipe' });
+    const code = fs.readFileSync(path.join(dir, 'main.js'), 'utf8');
+    expect(code).not.toContain('git.reset-hard destroys'); // upstream chunk was NOT bundled in
+    // Import the bundled plugin entry and activate it with a mock context pointing at real repo.
+    const mod: any = await import(pathToFileUrl(path.join(dir, 'main.js')));
+    let hookFn: any = null;
+    const handlers = new Map<string, any>();
+    const ctx = {
+      extensionPath: process.cwd(),
+      storagePath: dir,
+      logger: { info() {}, warn() {}, error() {} },
+      ui: { showNotification() {} },
+      events: { on: (ev: string, fn: any) => { if (ev === 'tool.willExecute') hookFn = fn; return { dispose() {} }; } },
+      commands: { register: (id: string, def: any) => { handlers.set(id, def.handler); return { dispose() {} }; } },
+    };
+    await mod.activate(ctx);
+    const out: any = {};
+    await hookFn({ tool: 'Bash', args: { command: 'git reset --hard' }, context: {} }, out);
+    expect(out.cancel).toBe(true);
+    const status = await handlers.get('status')();
+    expect(status.vendorLoaded).toBe(true);
+    expect(status.plugin).toBe('alma-cc-safety-net');
+    // Slash command rewrite
+    const outSlash: any = {};
+    // find chat.message.willSend via activate mock? Test pure helpers directly:
+    expect(extractUserPrompt('[Message sent-at: 2026-12-30]\n/cc-safety-net logs')).toBe('/cc-safety-net logs');
+    expect(buildSlashPrompt('/cc-safety-net logs', dir, 'guide')).toContain('audit.jsonl');
   });
 });
+
+function pathToFileUrl(p: string): string {
+  const abs = path.resolve(p).replace(/\\/g, '/');
+  return 'file://' + (abs.startsWith('/') ? '' : '/') + abs;
+}
