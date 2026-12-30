@@ -64,7 +64,7 @@ export function createToolGuard(deps: GuardDeps) {
         // Align with upstream BLOCK_ON_HOOK_FAILURE: default fail-open, env flag -> fail-closed.
         const rawMsg = err instanceof Error ? err.message : String(err);
         if (!isBlockOnHookFailure(env)) {
-          outcome = { decision: 'fail-open' as const, ruleId: 'hook-load-error', reason: `cc-safety-net engine unavailable (fail-open): ${rawMsg}` };
+          outcome = { decision: 'fail-open' as const, ruleId: 'hook-load-error', reason: `cc-safety-net engine unavailable (fail-open): ${redact(rawMsg)}` };
           deps.audit({
             time: new Date().toISOString(),
             tool: toolName,
@@ -78,7 +78,7 @@ export function createToolGuard(deps: GuardDeps) {
           deps.logger?.warn?.(outcome.reason);
           continue;
         }
-        outcome = { decision: 'deny' as const, ruleId: 'hook-load-error', reason: `cc-safety-net engine unavailable (fail-closed via CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE): ${rawMsg}` };
+        outcome = { decision: 'deny' as const, ruleId: 'hook-load-error', reason: `cc-safety-net engine unavailable (fail-closed via CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE): ${redact(rawMsg)}` };
         deps.audit({
           time: new Date().toISOString(),
           tool: toolName,

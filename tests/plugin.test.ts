@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readRecentAudit, writeAudit } from '../src/audit';
+import { localRedact, readRecentAudit, writeAudit } from '../src/audit';
 import { isBlockOnHookFailure } from '../src/config';
 import { createToolGuard } from '../src/guard';
 import { loadEngine, type LoadedEngine } from '../src/policy-resolver';
@@ -152,10 +152,9 @@ describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
     expect(status.vendorLoaded).toBe(true);
     expect(status.plugin).toBe('alma-cc-safety-net');
     expect(status.version).toBe(JSON.parse(fs.readFileSync(path.join(process.cwd(), 'manifest.json'), 'utf8')).version);
+    expect(status.version).toBe(JSON.parse(fs.readFileSync(path.join(process.cwd(), 'manifest.json'), 'utf8')).version);
     expect(status.plugin).toBe('alma-cc-safety-net');
-    // Slash command rewrite
-    const outSlash: any = {};
-    // find chat.message.willSend via activate mock? Test pure helpers directly:
+    // Slash command rewrite: test pure helpers directly (chat.message.willSend is not exposed in this mock)
     expect(extractUserPrompt('[Message sent-at: 2026-12-30]\n/cc-safety-net logs')).toBe('/cc-safety-net logs');
     expect(buildSlashPrompt('/cc-safety-net logs', dir, 'guide')).toContain('audit.jsonl');
   }, 30000); // spawns a bun subprocess; slow on Windows
@@ -291,5 +290,67 @@ describe('fail-open correctness (ticket #3)', () => {
     const recent = readRecentAudit(dir);
     expect(recent[0].decision).toBe('fail-open');
     expect(recent[0].command).not.toContain('{{SECRET_pssbxesn}}');
+  });
+});
+
+
+describe('localRedact fallback (final review must-fix)', () => {
+  test('masks key:value, key=value, JSON and URL userinfo passwords', () => {
+    const mk = (t: string) => `tst${t}val`;
+    const secrets = ['A1', 'B2', 'C3', 'D4', 'E5', 'F6'].map(mk);
+    const [a, b, c, d, e, f] = secrets;
+    const input = [
+      `api_key=${a}`,
+      `{"access_token": "${b}"}`,
+      `refresh_token: ${c}`,
+      `password=${d}`,
+      `token: ${e}`,
+      `postgres://pguser:${f}@db.example.com:5432/app`,
+    ].join('\n');
+    const out = localRedact(input);
+    for (const s of secrets) expect(out).not.toContain(s);
+    expect(out).toContain('api_key=<redacted>');
+    expect(out).toContain('postgres://pguser:<redacted>@db.example.com:5432/app');
+  });
+
+  test('guard fail-open audit path redacts secrets when engine is unavailable', async () => {
+    const dir = tempDir();
+    const mk = (t: string) => `tst${t}val`;
+    const secrets = ['G7', 'H8', 'J9'].map(mk);
+    const [tok, pw, key] = secrets;
+    const out: any = {};
+    await createToolGuard({
+      getEngine: () => { throw new Error(`load failed for postgres://svcuser:${pw}@db.local/x?api_key=${key}`); },
+      audit: (r) => writeAudit(dir, r),
+    })(
+      { tool: 'Bash', args: { command: `curl "https://api.example.com?access_token=${tok}"` } },
+      out,
+    );
+    expect(out.cancel).toBeUndefined();
+    const persisted = fs.readFileSync(path.join(dir, 'audit.jsonl'), 'utf8') + fs.readFileSync(path.join(dir, 'last-decision.json'), 'utf8');
+    for (const s of secrets) expect(persisted).not.toContain(s);
+    expect(readRecentAudit(dir)[0].decision).toBe('fail-open');
+  });
+
+  test('guard fail-open audit path falls back to localRedact when engine redactor throws', async () => {
+    const engine = await getEngine();
+    const dir = tempDir();
+    const mk = (t: string) => `tst${t}val`;
+    const secrets = ['K1', 'L2'].map(mk);
+    const [tok, pw] = secrets;
+    const broken: LoadedEngine = {
+      ...engine,
+      redact: () => { throw new Error('redactor exploded'); },
+      evaluateCommand: () => { throw new Error(`boom postgres://u:${pw}@h/db`); },
+    };
+    const out: any = {};
+    await createToolGuard({ getEngine: () => broken, audit: (r) => writeAudit(dir, r) })(
+      { tool: 'Bash', args: { command: `curl -H "Authorization: Bearer ${tok}"` } },
+      out,
+    );
+    expect(out.cancel).toBeUndefined();
+    const persisted = fs.readFileSync(path.join(dir, 'audit.jsonl'), 'utf8') + fs.readFileSync(path.join(dir, 'last-decision.json'), 'utf8');
+    for (const s of secrets) expect(persisted).not.toContain(s);
+    expect(readRecentAudit(dir)[0].decision).toBe('fail-open');
   });
 });

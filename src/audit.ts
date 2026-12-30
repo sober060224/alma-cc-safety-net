@@ -47,6 +47,10 @@ export function readRecentAudit(stateDir: string, limit = 10): AuditRecord[] {
 export function localRedact(text: string): string {
   return String(text)
     .replace(/((?:authorization|cookie|x-api-key|api-key)['"]?\s*:\s*['"]?)([^\r\n,}'"]+)/gi, '$1<redacted>')
+    // URL userinfo (scheme, user, password, host): keep scheme and user, mask the password
+    .replace(/(:\/\/[^/\s:@]+:)([^@\s/]+)(@)/g, '$1<redacted>$3')
+    // key: value / key=value / "key": "value" for common secret-ish key names
+    .replace(/(\b[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)['"]?\s*[:=]\s*['"]?)([^\s,;'"&}\]]+)/gi, '$1<redacted>')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <redacted>')
     .replace(/\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASS|KEY|CREDENTIALS)[A-Z0-9_]*)=(\S+)/gi, '$1=<redacted>')
     .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '<redacted>')

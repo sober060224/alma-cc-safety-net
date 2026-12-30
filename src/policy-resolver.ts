@@ -41,19 +41,18 @@ export function loadEngine(extensionPath: string): Promise<LoadedEngine> {
 async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
   const dist = resolveVendorDistDir(extensionPath);
   const chunks = path.join(dist, 'chunks');
-  const [core, runner, auditWrap, doc] = await Promise.all([
+  const [core, auditWrap, doc] = await Promise.all([
     dynamicImport(pathToFileURL(path.join(chunks, 'index-1ncqt359.js')).href),
-    dynamicImport(pathToFileURL(path.join(chunks, 'index-atntx3e5.js')).href),
     dynamicImport(pathToFileURL(path.join(chunks, 'index-pkpjs3ap.js')).href),
     dynamicImport(pathToFileURL(path.join(chunks, 'index-9rttc9th.js')).href).catch(() => null),
   ]);
 
   const { E, l, Lt, p, te, ue, h } = core;
   const { z, ke } = auditWrap;
-  for (const [name, fn] of [['E', E], ['l', l], ['Lt', Lt], ['p', p], ['te', te], ['ue', ue], ['z', z]] as const) {
+  for (const [name, fn] of [['E', E], ['l', l], ['Lt', Lt], ['p', p], ['te', te], ['ue', ue], ['h', h], ['z', z], ['ke', ke]] as const) {
     if (typeof fn !== 'function') throw new Error(`vendor chunk is missing expected function: ${name}`);
   }
-  void runner; // upstream Fe logic is mirrored below with our own cwd + env handling
+  if (doc !== null && typeof doc.le !== 'string') throw new Error('vendor chunk is missing expected export: le');
 
   function runExtraction(ex: any, sessionId: string | null | undefined): EvaluationOutcome {
     const env = l(); // captures process.env (CC_SAFETY_NET_* incl. LEVEL/STRICT/PARANOID) at call time
