@@ -1,4 +1,9 @@
 # Changelog
+## [0.1.5] - 2026-12-30
+### Docs and repo hygiene
+- Rewrote `README.md` and `README.zh-CN.md` with identical section order: Features summary plus collapsible rule-family table, aligned Demo, unified Install options, new Usage section (only `status` is a registered command; `/cc-safety-net` is a prompt rewrite in `chat.message.willSend`; `logs` and `audit` are equivalent), configuration accuracy fixes, double-OS CI description, and Credits/License.
+- Stopped tracking local agent docs (`AGENTS.md`, `docs/adr`).
+- No runtime behaviour change.
 
 ## [0.1.4] - 2026-12-30
 
