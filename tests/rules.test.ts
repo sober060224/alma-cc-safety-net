@@ -301,3 +301,35 @@ describe('upstream blocked-command and secret-protection rule families (engine-b
     } finally { seam.close(); }
   });
 });
+
+
+describe('run_script indirect calls (ticket #6)', () => {
+  test('literal alma("...") is checked as shell command: dangerous denied, benign allowed', async () => {
+    const proj = makeProject();
+    const seam = await setupSeam();
+    try {
+      expect(await seam.run('run_script', { code: 'await alma("git reset --hard");', cwd: proj })).toBe(true);
+      expect(seam.audit().some((r) => r.decision === 'deny' && r.ruleId === 'git.reset-hard')).toBe(true);
+      expect(await seam.run('run_code', { code: 'alma("echo harmless-alma")', cwd: proj })).toBe(false);
+      expect(seam.audit().filter((r) => r.decision === 'deny')).toHaveLength(1);
+    } finally { seam.close(); }
+  });
+  test('dot-prefixed calls, function aliases and runtime-computed strings fail open with unparsed audit', async () => {
+    const proj = makeProject();
+    for (const code of [
+      'const cp = require("child_process"); cp.execSync("git reset --hard");',
+      'require("child_process").execSync("git reset --hard");',
+      'const s = sh; s("git reset --hard");',
+      'const s = globalThis.sh; await s("cat .env.probe-nonexistent");',
+      'const sub = "git reset --hard"; sh(sub);',
+    ]) {
+      const seam = await setupSeam();
+      try {
+        expect(await seam.run('run_script', { code, cwd: proj })).toBe(false);
+        const unparsed = seam.audit().filter((r) => r.ruleId === 'run_script.unparsed-sh' && r.decision === 'allow');
+        expect(unparsed.length).toBe(1);
+        expect(unparsed[0].unparsedSh).toBeGreaterThanOrEqual(1);
+      } finally { seam.close(); }
+    }
+  });
+});
