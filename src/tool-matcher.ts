@@ -18,10 +18,9 @@ export type GuardTarget = CommandCheckTarget | ToolCheckTarget;
 // Shell tool names -> upstream shell mode. Alma's Bash on Windows may run PowerShell
 // or bash depending on host settings, so upstream "auto" handles detection for Bash.
 const SHELL_TOOLS = new Map<string, ShellKind>([
-  ['Bash', 'auto'],
   ['bash', 'auto'],
-  ['PowerShell', 'powershell'],
   ['powershell', 'powershell'],
+  ['pwsh', 'powershell'],
 ]);
 
 // Alma file tools not in upstream's hardcoded set get a best-effort path route.
@@ -61,11 +60,12 @@ export function extractGuardTargets(input: any): ExtractResult {
     };
   }
 
-  if (SHELL_TOOLS.has(tool)) {
+  const shellKind = SHELL_TOOLS.get(tool.toLowerCase());
+  if (shellKind) {
     const command = typeof args.command === 'string' ? args.command : '';
     if (!command.trim()) return { targets: [], unparsedSh: 0, skipped: true };
     return {
-      targets: [{ kind: 'command', command, shell: SHELL_TOOLS.get(tool)!, label: tool }],
+      targets: [{ kind: 'command', command, shell: shellKind, label: tool }],
       unparsedSh: 0,
       skipped: false,
     };
