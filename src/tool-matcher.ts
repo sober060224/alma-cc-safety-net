@@ -83,11 +83,61 @@ const EXEC_CALL_NAMES = new Set(['sh', 'execSync', 'exec', 'spawnSync']);
 // Extracts string literals (single, double, or backtick without ${}) and static `+` concatenations of literals.
 // Variables, template ${} substitutions, function calls or any other non-literal part increment `unparsed`
 // (fail-open for those fragments, recorded under ruleId run_script.unparsed-sh).
+const CP_RECEIVERS = new Set(['cp', 'child_process', 'childProcess']);
+
+// Mask comments and string bodies with spaces (preserving length) so regex scans do not match code-like text inside them.
+function maskNonCode(code: string): string {
+  const chars = code.split('');
+  let i = 0;
+  while (i < code.length) {
+    if (code[i] === '/' && code[i + 1] === '/') {
+      let j = code.indexOf('\n', i + 2);
+      if (j === -1) j = code.length;
+      for (let k = i; k < j; k++) chars[k] = ' ';
+      i = j;
+      continue;
+    }
+    if (code[i] === '/' && code[i + 1] === '*') {
+      let j = code.indexOf('*/', i + 2);
+      j = j === -1 ? code.length : j + 2;
+      for (let k = i; k < j; k++) chars[k] = ' ';
+      i = j;
+      continue;
+    }
+    if (code[i] === '"' || code[i] === "'" || code[i] === '`') {
+      const j = skipString(code, i);
+      for (let k = i; k < j; k++) chars[k] = ' ';
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  return chars.join('');
+}
+
+// Only .exec/.execSync/.spawnSync on a known child_process receiver (or require(...).exec...) counts as indirect.
+function isChildProcessMethod(code: string, nameStart: number): boolean {
+  let j = nameStart - 1;
+  while (j >= 0 && /\s/.test(code[j])) j--;
+  if (code[j] !== '.') return false;
+  j--;
+  while (j >= 0 && /\s/.test(code[j])) j--;
+  let end = j + 1;
+  while (j >= 0 && /[A-Za-z0-9_$]/.test(code[j])) j--;
+  if (CP_RECEIVERS.has(code.slice(j + 1, end))) return true;
+  if (code[j] === ')') {
+    const before = code.slice(Math.max(0, nameStart - 60), nameStart);
+    return /require\s*\(\s*['"]child_process['"]\s*\)\s*\.$/.test(before);
+  }
+  return false;
+}
+
 export function extractShCommands(code: string): { commands: string[]; unparsed: number } {
   const commands: string[] = [];
   let unparsed = 0;
   const aliases = new Set<string>();
-  for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:globalThis\.)?sh\b/g)) aliases.add(m[1]);
+  const masked = maskNonCode(code);
+  for (const m of masked.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:globalThis\.)?sh\b/g)) aliases.add(m[1]);
   let i = 0;
   const n = code.length;
 
@@ -111,10 +161,20 @@ export function extractShCommands(code: string): { commands: string[]; unparsed:
       let end = i + 1;
       while (end < n && /[A-Za-z0-9_$]/.test(code[end])) end++;
       const word = code.slice(i, end);
+      // Skip `function name(` declarations/expressions so the function name is not treated as a call.
+      if (word === 'function') {
+        let f = end;
+        while (f < n && /[\s*]/.test(code[f])) f++;
+        while (f < n && /[A-Za-z0-9_$]/.test(code[f])) f++;
+        i = f;
+        continue;
+      }
       const prev = i > 0 ? code[i - 1] : '';
       let p = end;
       while (p < n && /\s/.test(code[p])) p++;
-      const isIndirect = (EXEC_CALL_NAMES.has(word) && prev === '.') || (aliases.has(word) && prev !== '.');
+      const isDotSh = word === 'sh' && prev === '.';
+      const isCpMethod = (word === 'exec' || word === 'execSync' || word === 'spawnSync') && isChildProcessMethod(code, i);
+      const isIndirect = isDotSh || isCpMethod || (aliases.has(word) && prev !== '.');
       const isBareExec = EXEC_CALL_NAMES.has(word) && prev !== '.';
       if ((isBareExec || (word === 'alma' && prev !== '.') || isIndirect) && /[A-Za-z0-9_$]/.test(prev) === false && code[p] === '(') {
         if (isIndirect) unparsed++;

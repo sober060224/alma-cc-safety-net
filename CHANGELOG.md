@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.4] - 2026-12-30
+
+### Changed
+- `run_script` static-extractor noise reduction: unknown-receiver / RegExp-style `.exec(...)` calls (e.g. `re.exec("abc")`), `function name(...)` declarations (e.g. `function alma(cmd) {}`, `function sh(...) {}`), and `sh`-alias assignments appearing only inside string literals or comments no longer increment `unparsed` or write `run_script.unparsed-sh` audit records. Bare `exec`/`execSync`/`sh`/`spawnSync` literals, literal `alma(...)`, real-code aliases, and dot/child-process indirect calls (`obj.sh(...)`, `.exec*` on `cp`/`child_process`/`childProcess`/`require("child_process")`) keep their existing behavior.
+
+### CI / repo hygiene
+- CI now also runs on `v*` tag pushes and runs build + tests on a matrix of `ubuntu-latest` and `windows-latest`, with a cross-platform `manifest.json` vs `package.json` (and tag) version consistency check.
+- Committed engineering `AGENTS.md` (build/test, vendor rules, audit behavior, parallel-ticket merge assertion checks) and `docs/adr/` (0001–0003 updated to match current code); removed stale local-only pointers. Kept `GLOSSARY.md` and `docs/agents/` local-only via `.git/info/exclude`.
+- Deleted local merged branch `feat/review-fixes-20261230` (`git branch -d`).
 ## [0.1.3] - 2026-12-30
 
 ### Added

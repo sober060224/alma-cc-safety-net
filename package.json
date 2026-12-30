@@ -1,6 +1,6 @@
 {
   "name": "alma-cc-safety-net",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "description": "Alma plugin port of cc-safety-net (vendored upstream MIT code)",

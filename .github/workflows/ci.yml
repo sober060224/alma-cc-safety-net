@@ -3,17 +3,25 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - name: Check version consistency
+        run: |
+          bun -e "const fs=require('fs');const m=JSON.parse(fs.readFileSync('manifest.json','utf8')).version;const p=JSON.parse(fs.readFileSync('package.json','utf8')).version;if(m!==p){console.error('version mismatch',m,p);process.exit(1)}const ref=process.env.GITHUB_REF||'';if(ref.startsWith('refs/tags/v')&&m!==ref.slice(11)){console.error('tag/version mismatch',ref,m);process.exit(1)}console.log('version ok:',m)"
       - name: Build plugin entry
-        run: bun build main.ts --target node --format esm --outdir dist
+        run: bun run build
       - name: Run unit tests
         run: bun test

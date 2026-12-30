@@ -212,6 +212,44 @@ describe('plugin entry tool.willExecute seam', () => {
     }
   });
 
+  test('tool-matcher noise reduction: RegExp/unknown .exec, function declarations and string/comment aliases do not produce unparsed audit', async () => {
+    const seam = await setupSeam();
+    try {
+      const benign = [
+        'const re = /abc/g; re.exec("abc");',
+        'foo.exec("bar"); obj.execSync("x");',
+        'function alma(cmd) { return cmd; }',
+        'function sh(cmd) { return cmd; } function exec(x) { return x; }',
+        'const s = "const alias = sh"; // const s2 = sh\n/* const s3 = sh */',
+      ];
+      for (const code of benign) {
+        expect(await seam.run({ tool: 'run_script', args: { code }, context: {} })).toBe(false);
+      }
+      expect(seam.audit().filter((r) => r.ruleId === 'run_script.unparsed-sh')).toHaveLength(0);
+
+      const realExec = [
+        'const cp = require("child_process"); cp.exec("git reset " + "--hard");',
+        'childProcess.exec("git status"); child_process.execSync("git status");',
+      ];
+      expect(await seam.run({ tool: 'run_script', args: { code: realExec[0] }, context: {} })).toBe(false);
+      expect(await seam.run({ tool: 'run_script', args: { code: realExec[1] }, context: {} })).toBe(false);
+      const unparsed = seam.audit().filter((r) => r.ruleId === 'run_script.unparsed-sh');
+      expect(unparsed).toHaveLength(2);
+      expect(unparsed[0].unparsedSh).toBe(1);
+
+      // Known child_process method calls are still counted (indirect unparsed, fail-open) as before.
+      expect(await seam.run({ tool: 'run_script', args: { code: 'cp.execSync("git status");' }, context: {} })).toBe(false);
+      expect(await seam.run({ tool: 'run_script', args: { code: 'require("child_process").execSync("git status");' }, context: {} })).toBe(false);
+      expect(seam.audit().filter((r) => r.ruleId === 'run_script.unparsed-sh')).toHaveLength(4);
+
+      // Aliases declared in real code still count as indirect unparsed.
+      expect(await seam.run({ tool: 'run_script', args: { code: 'const s = sh; s("echo hi");' }, context: {} })).toBe(false);
+      expect(seam.audit().filter((r) => r.ruleId === 'run_script.unparsed-sh')).toHaveLength(5);
+    } finally {
+      seam.close();
+    }
+  });
+
   test('blocks array-valued files/paths keys containing .env and allows safe arrays', async () => {
     const seam = await setupSeam();
     try {
