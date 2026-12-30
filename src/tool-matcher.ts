@@ -26,7 +26,6 @@ const SHELL_TOOLS = new Map<string, ShellKind>([
 ]);
 
 const COMMAND_ARG_NAMES = ['command', 'script', 'cmd'];
-const CODE_ARG_NAMES = ['code', 'script'];
 
 export interface ExtractResult {
   targets: GuardTarget[];

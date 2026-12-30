@@ -61,7 +61,9 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
     try {
       const evaluation = z(env, ex, {
         guard: {},
-        audit: { agent: 'alma', getSessionId: () => sessionId ?? null, failOpen },
+        // Always pass null session id: upstream skips session audit writes when getSessionId() is empty.
+        // Plugin audit in context.storagePath is the sole audit destination.
+        audit: { agent: 'alma', getSessionId: () => null, failOpen },
       });
       const block = ue(evaluation, { includeEvidence: true });
       if (!block) return { decision: 'allow', ruleId: null, reason: null };
