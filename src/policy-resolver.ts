@@ -2,24 +2,18 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isBlockOnHookFailure } from './config';
 
-export type CheckCommandResult = { kind: 'allow' } | { kind: 'deny'; reason: string; ruleId: string };
-export type CheckCommandFn = (input: { command: string; cwd: string }) => CheckCommandResult;
 
 export interface EvaluationOutcome {
   decision: 'allow' | 'deny' | 'fail-open';
   ruleId: string | null;
   reason: string | null;
-  formattedBlock?: string | null;
 }
 
 export interface LoadedEngine {
-  // Classify a non-shell tool name using upstream mapping (patch/grep/glob/path/unknown).
-  classifyTool: (toolName: string) => string;
   // Run upstream guard on a command (shell mode: auto/posix/powershell) or non-shell tool input.
   evaluateCommand: (toolName: string, command: string, shell: string, cwd: string, sessionId?: string | null) => EvaluationOutcome;
   evaluateTool: (toolName: string, args: Record<string, unknown>, cwd: string, sessionId?: string | null) => EvaluationOutcome;
   redact: (text: string) => string;
-  blockMessage: (evalOrBlock: any) => string;
   guide: string | null;
 }
 
@@ -54,9 +48,9 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
     dynamicImport(pathToFileURL(path.join(chunks, 'index-9rttc9th.js')).href).catch(() => null),
   ]);
 
-  const { E, l, Lt, p, ne, te, ue, h } = core;
+  const { E, l, Lt, p, te, ue, h } = core;
   const { z, ke } = auditWrap;
-  for (const [name, fn] of [['E', E], ['l', l], ['Lt', Lt], ['p', p], ['ne', ne], ['te', te], ['ue', ue], ['z', z]] as const) {
+  for (const [name, fn] of [['E', E], ['l', l], ['Lt', Lt], ['p', p], ['te', te], ['ue', ue], ['z', z]] as const) {
     if (typeof fn !== 'function') throw new Error(`vendor chunk is missing expected function: ${name}`);
   }
   void runner; // upstream Fe logic is mirrored below with our own cwd + env handling
@@ -76,7 +70,6 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
         decision: 'deny',
         ruleId: block.ruleId ?? null,
         reason: block.reason ?? null,
-        formattedBlock: ne(block),
       };
     } catch (err: any) {
       // GuardEvaluationError h carries partial evaluation results (e.g. policy load failure).
@@ -95,7 +88,6 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
           decision: 'deny',
           ruleId: block.ruleId ?? 'hook-failure',
           reason: block.reason ?? 'hook evaluation failed (fail-closed)',
-          formattedBlock: ne(block),
         };
       }
       const msg = te(err instanceof Error ? err.message : String(err));
@@ -112,7 +104,6 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
   }
 
   return {
-    classifyTool: (toolName) => (toolName === 'EditHashline' ? 'path' : E(toolName)),
     evaluateCommand(toolName, command, shell, cwd, sessionId) {
       const env = l();
       const ctx = cwdContext(cwd, env.paths);
@@ -127,12 +118,6 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
       return runExtraction(ex, sessionId);
     },
     redact: (text: string) => te(text),
-    blockMessage: (evalOrBlock: any) => ne(evalOrBlock),
     guide: typeof doc?.le === 'string' ? doc.le.slice(doc.le.indexOf('# CC Safety Net')).trimEnd() : null,
   };
-}
-
-// Also expose official checkCommand for callers that want the lightweight API.
-export function loadCheckCommand(extensionPath: string): Promise<CheckCommandFn> {
-  return dynamicImport(pathToFileURL(path.join(resolveVendorDistDir(extensionPath), 'api.js')).href).then((m) => m.checkCommand);
 }

@@ -23,14 +23,10 @@ const SHELL_TOOLS = new Map<string, ShellKind>([
   ['pwsh', 'powershell'],
 ]);
 
-// Alma file tools not in upstream's hardcoded set get a best-effort path route.
-// EditHashline uses file_path just like Edit; upstream E() returns "unknown" for it.
-const EXTRA_PATH_TOOLS = new Set(['EditHashline']);
 
 export interface ExtractResult {
   targets: GuardTarget[];
   unparsedSh: number;
-  skipped: boolean; // true when nothing needs engine evaluation
 }
 
 export function resolveCwd(args: any, context: any): { cwd: string; cwdSource: 'args' | 'context' | 'fallback' } {
@@ -44,7 +40,7 @@ export function resolveCwd(args: any, context: any): { cwd: string; cwdSource: '
 }
 
 export function extractGuardTargets(input: any): ExtractResult {
-  if (!input || typeof input.tool !== 'string') return { targets: [], unparsedSh: 0, skipped: true };
+  if (!input || typeof input.tool !== 'string') return { targets: [], unparsedSh: 0 };
   const tool = input.tool;
   const args = input.args && typeof input.args === 'object' ? input.args : {};
 
@@ -56,18 +52,16 @@ export function extractGuardTargets(input: any): ExtractResult {
     return {
       targets: commands.map((command) => ({ kind: 'command', command, shell: 'auto', label: 'run_script sh()' })),
       unparsedSh: unparsed,
-      skipped: commands.length === 0 && unparsed === 0,
     };
   }
 
   const shellKind = SHELL_TOOLS.get(tool.toLowerCase());
   if (shellKind) {
     const command = typeof args.command === 'string' ? args.command : '';
-    if (!command.trim()) return { targets: [], unparsedSh: 0, skipped: true };
+    if (!command.trim()) return { targets: [], unparsedSh: 0 };
     return {
       targets: [{ kind: 'command', command, shell: shellKind, label: tool }],
       unparsedSh: 0,
-      skipped: false,
     };
   }
 
@@ -75,15 +69,9 @@ export function extractGuardTargets(input: any): ExtractResult {
   return {
     targets: [{ kind: 'tool', tool, args }],
     unparsedSh: 0,
-    skipped: false,
   };
 }
 
-// Classify non-shell tools via upstream E() when available, with EditHashline mapped to path.
-export function classifyNonShellTool(tool: string, upstreamE?: (name: string) => string): string {
-  if (EXTRA_PATH_TOOLS.has(tool)) return 'path';
-  return upstreamE ? upstreamE(tool) : 'unknown';
-}
 
 // Best-effort scanner for sh("..."), sh('...'), sh(`...`) calls in JS/TS source.
 // String literals only: concatenation, variables, or ${} template expressions are counted

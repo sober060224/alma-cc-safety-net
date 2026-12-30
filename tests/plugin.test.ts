@@ -73,7 +73,8 @@ describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
 
   test('blocks non-shell Read .env and Write/Edit policy file, allows Read README.md', async () => {
     const engine = await getEngine();
-    const guard = createToolGuard({ getEngine: () => engine, audit: () => {} });
+    const records: any[] = [];
+    const guard = createToolGuard({ getEngine: () => engine, audit: (r) => records.push(r) });
     for (const [tool, args, rule] of [
       ['Read', { file_path: '.env' }, 'secret.basename.env'],
       ['Write', { file_path: '.cc-safety-net/policy.json' }, 'guard.policy-config'],
@@ -82,7 +83,7 @@ describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
       const out: any = {};
       await guard({ tool, args }, out);
       expect(out.cancel).toBe(true);
-      void rule;
+      expect(records[records.length - 1].ruleId).toBe(rule);
     }
     const ok: any = {};
     await guard({ tool: 'Read', args: { file_path: 'README.md' } }, ok);
@@ -149,6 +150,8 @@ describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
     expect(out.cancel).toBe(true);
     const status = await handlers.get('status')();
     expect(status.vendorLoaded).toBe(true);
+    expect(status.plugin).toBe('alma-cc-safety-net');
+    expect(status.version).toBe(JSON.parse(fs.readFileSync(path.join(process.cwd(), 'manifest.json'), 'utf8')).version);
     expect(status.plugin).toBe('alma-cc-safety-net');
     // Slash command rewrite
     const outSlash: any = {};
