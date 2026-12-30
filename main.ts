@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { readRecentAudit, writeAudit } from './src/audit';
 import { getConfigHome, getStateDir, isBlockOnHookFailure } from './src/config';
 import { createToolGuard } from './src/guard';
@@ -19,8 +21,18 @@ export function buildSlashPrompt(userText: string, stateDir: string, guide: stri
   return `Answer the user's CC Safety Net request concisely and accurately.\n\nContext for you: this Alma instance runs the community plugin alma-cc-safety-net (upstream CC Safety Net by J Liew, v2.12.7 vendored). It hooks tool.willExecute for Bash, PowerShell, non-shell file/search tools (via upstream tool classification), and literal sh("...") calls in run_script. Config and rules are shared with upstream via CC_SAFETY_NET_HOME (default ~/.cc-safety-net), project .cc-safety-net/policy.json, and env vars CC_SAFETY_NET_LEVEL / STRICT / PARANOID / BLOCK_ON_HOOK_FAILURE. Legacy config files are .safety-net.json (project) and ~/.cc-safety-net/config.json (user) — they must be migrated with the cc-safety-net CLI (\`npx -y cc-safety-net rule migrate\`). Plugin audit log: ${stateDir}/audit.jsonl. Commands: /cc-safety-net (this help), /cc-safety-net logs (show recent audit entries).\n\nOfficial CC Safety Net reference guide (from upstream):\n\n${guide || 'Upstream reference guide unavailable in bundle; use npx -y cc-safety-net --help to inspect CLI options.'}\n\n## User request\n\n${rest || 'Help me with CC Safety Net: briefly explain what is blocked, how rules/policies are configured, and how to inspect logs.'}`;
 }
 
+function readManifestVersion(extensionPath: string): string | null {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(extensionPath, 'manifest.json'), 'utf8'));
+    return typeof manifest.version === 'string' ? manifest.version : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function activate(context: any) {
   const extensionPath = context.extensionPath;
+  const version = readManifestVersion(extensionPath);
   const stateDir = getStateDir(context);
   const disposables: Array<{ dispose: () => void }> = [];
 
@@ -73,7 +85,7 @@ export async function activate(context: any) {
       description: 'Show CC Safety Net config root, fail mode, and recent guard decisions',
       handler: async () => ({
         plugin: 'alma-cc-safety-net',
-        version: '0.1.0',
+        version,
         configHome: getConfigHome(),
         stateDir,
         auditFile: `${stateDir}/audit.jsonl`,

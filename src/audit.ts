@@ -42,3 +42,14 @@ export function readRecentAudit(stateDir: string, limit = 10): AuditRecord[] {
     return [];
   }
 }
+
+// Local fallback redaction for fail-open paths when the engine redactor is unavailable.
+export function localRedact(text: string): string {
+  return String(text)
+    .replace(/((?:authorization|cookie|x-api-key|api-key)['"]?\s*:\s*['"]?)([^\r\n,}'"]+)/gi, '$1<redacted>')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <redacted>')
+    .replace(/\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASS|KEY|CREDENTIALS)[A-Z0-9_]*)=(\S+)/gi, '$1=<redacted>')
+    .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '<redacted>')
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{16,}\b/g, '<redacted>')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, '<redacted>');
+}

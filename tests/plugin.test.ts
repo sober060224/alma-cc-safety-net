@@ -73,7 +73,8 @@ describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
 
   test('blocks non-shell Read .env and Write/Edit policy file, allows Read README.md', async () => {
     const engine = await getEngine();
-    const guard = createToolGuard({ getEngine: () => engine, audit: () => {} });
+    const records: any[] = [];
+    const guard = createToolGuard({ getEngine: () => engine, audit: (r) => records.push(r) });
     for (const [tool, args, rule] of [
       ['Read', { file_path: '.env' }, 'secret.basename.env'],
       ['Write', { file_path: '.cc-safety-net/policy.json' }, 'guard.policy-config'],
@@ -82,7 +83,7 @@ describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
       const out: any = {};
       await guard({ tool, args }, out);
       expect(out.cancel).toBe(true);
-      void rule;
+      expect(records[records.length - 1].ruleId).toBe(rule);
     }
     const ok: any = {};
     await guard({ tool: 'Read', args: { file_path: 'README.md' } }, ok);
@@ -120,7 +121,7 @@ describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
       audit: (r) => writeAudit(dir, r),
     });
     const out: any = {};
-    await guard({ tool: 'Bash', args: { command: 'curl -H "Authorization: Bearer my-secret-token-123456789" https://example.com --fail' } }, out);
+    await guard({ tool: 'Bash', args: { command: 'curl -H "Authorization: Bearer fake-test-bearer-token-12345" https://example.com --fail' } }, out);
     const recent = readRecentAudit(dir);
     expect(recent).toHaveLength(1);
     expect(recent[0].command).not.toContain('my-secret-token-123456789');
@@ -150,11 +151,66 @@ describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
     const status = await handlers.get('status')();
     expect(status.vendorLoaded).toBe(true);
     expect(status.plugin).toBe('alma-cc-safety-net');
+    expect(status.version).toBe(JSON.parse(fs.readFileSync(path.join(process.cwd(), 'manifest.json'), 'utf8')).version);
+    expect(status.plugin).toBe('alma-cc-safety-net');
     // Slash command rewrite
     const outSlash: any = {};
     // find chat.message.willSend via activate mock? Test pure helpers directly:
     expect(extractUserPrompt('[Message sent-at: 2026-12-30]\n/cc-safety-net logs')).toBe('/cc-safety-net logs');
     expect(buildSlashPrompt('/cc-safety-net logs', dir, 'guide')).toContain('audit.jsonl');
+  }, 30000); // spawns a bun subprocess; slow on Windows
+});
+
+describe('plugin entry tool.willExecute seam', () => {
+  async function setupSeam() {
+    const mod: any = await import('../main');
+    const dir = tempDir();
+    let hookFn: any = null;
+    const ctx = {
+      extensionPath: process.cwd(),
+      storagePath: dir,
+      logger: { info() {}, warn() {}, error() {} },
+      ui: { showNotification() {} },
+      events: {
+        on: (ev: string, fn: any) => {
+          if (ev === 'tool.willExecute') hookFn = fn;
+          return { dispose() {} };
+        },
+      },
+      commands: { register: () => ({ dispose() {} }) },
+    };
+    const sub = await mod.activate(ctx);
+    const run = async (input: any) => {
+      const out: any = {};
+      await hookFn(input, out);
+      return out.cancel === true;
+    };
+    const audit = () => readRecentAudit(dir, 50);
+    return { run, audit, close: () => sub.dispose() };
+  }
+
+  test('guards BASH, PowerShell and pwsh case-insensitively and cancels destructive commands', async () => {
+    const seam = await setupSeam();
+    try {
+      for (const tool of ['BASH', 'PowerShell', 'pwsh']) {
+        expect(await seam.run({ tool, args: { command: 'git reset --hard' }, context: {} })).toBe(true);
+      }
+      expect(seam.audit().filter((r) => r.decision === 'deny')).toHaveLength(3);
+    } finally {
+      seam.close();
+    }
+  });
+
+  test('extracts template-literal sh() and audits interpolated template sh() as unparsed', async () => {
+    const seam = await setupSeam();
+    try {
+      expect(await seam.run({ tool: 'run_script', args: { code: 'await sh(`git reset --hard`);' }, context: {} })).toBe(true);
+      const interpolated = await seam.run({ tool: 'run_script', args: { code: 'await sh(`echo ${flag}`);' }, context: {} });
+      expect(interpolated).toBe(false);
+      expect(seam.audit().some((r) => r.ruleId === 'run_script.unparsed-sh' && r.unparsedSh === 1)).toBe(true);
+    } finally {
+      seam.close();
+    }
   });
 });
 
@@ -162,3 +218,78 @@ function pathToFileUrl(p: string): string {
   const abs = path.resolve(p).replace(/\\/g, '/');
   return 'file://' + (abs.startsWith('/') ? '' : '/') + abs;
 }
+
+describe('fail-open correctness (ticket #3)', () => {
+  test('non-unexpected evaluation limit failure is NOT downgraded to fail-open when BLOCK_ON_HOOK_FAILURE is unset', async () => {
+    const engine = await getEngine();
+    const dir = tempDir();
+    const prevBlock = process.env.CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE;
+    delete process.env.CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE;
+    try {
+      const out: any = {};
+      await createToolGuard({ getEngine: () => engine, audit: (r) => writeAudit(dir, r) })(
+        { tool: 'Bash', args: { command: Array(5000).fill('echo a').join(' | ') } },
+        out,
+      );
+      expect(out.cancel).toBe(true);
+      const recent = readRecentAudit(dir);
+      expect(recent[0].decision).toBe('deny');
+      expect(recent[0].ruleId).toBe('analysis.limit');
+    } finally {
+      if (prevBlock !== undefined) process.env.CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE = prevBlock;
+      else delete process.env.CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE;
+    }
+  });
+
+  test('explicit deny from real engine is never downgraded in fail-open default mode', async () => {
+    const engine = await getEngine();
+    const resetCmd = ['git', 'reset', '--hard'].join(' ');
+    const out: any = {};
+    await createToolGuard({ getEngine: () => engine, audit: () => {} })(
+      { tool: 'Bash', args: { command: resetCmd } },
+      out,
+    );
+    expect(out.cancel).toBe(true);
+  });
+
+  test('plugin entry tool.willExecute fail-open audit (engine unavailable, no redactor) never logs plaintext secrets', async () => {
+    const dir = tempDir();
+    const mainUrl = 'file://' + path.resolve('main.ts').replace(/\\/g, '/');
+    const code = [
+      `import { activate } from ${JSON.stringify(mainUrl)};`,
+      `let hook;`,
+      `const ctx = { extensionPath: ${JSON.stringify(path.join(dir, 'no-vendor-here'))}, storagePath: ${JSON.stringify(dir)}, logger: { info(){}, warn(){}, error(){} }, ui: { showNotification(){} }, events: { on(ev, fn){ if (ev === 'tool.willExecute') hook = fn; return { dispose(){} }; } }, commands: { register(){ return { dispose(){} }; } } };`,
+      `await activate(ctx);`,
+      `const out = {};`,
+      `await hook({ tool: 'Bash', args: { command: 'curl -H "Authorization: Bearer fake-test-bearer-token-12345" -H "X-Api-Key: sk-test-secret-key-abcdef123456" https://example.com' }, context: { threadId: 't3' } }, out);`,
+      `if (out.cancel) throw new Error('expected fail-open (no cancel), got cancel');`,
+    ].join('\n');
+    execFileSync('bun', ['-e', code], { stdio: 'pipe' });
+    const recent = readRecentAudit(dir);
+    expect(recent.length).toBeGreaterThan(0);
+    const last = recent[recent.length - 1];
+    expect(last.decision).toBe('fail-open');
+    expect(last.reason?.toLowerCase()).toContain('fail-open');
+    const persisted = fs.readFileSync(path.join(dir, 'audit.jsonl'), 'utf8') + fs.readFileSync(path.join(dir, 'last-decision.json'), 'utf8');
+    expect(persisted).not.toContain('my-plain-token-1234567890');
+    expect(persisted).not.toContain('sk-faketestkey1234567890abcdef');
+  }, 30000); // spawns a bun subprocess; slow on Windows
+
+  test('fail-open audit uses engine redactor when evaluation throws after engine load', async () => {
+    const engine = await getEngine();
+    const dir = tempDir();
+    const brokenEngine: LoadedEngine = {
+      ...engine,
+      evaluateCommand: () => { throw new Error('unexpected evaluation crash'); },
+    };
+    const out: any = {};
+    await createToolGuard({ getEngine: () => brokenEngine, audit: (r) => writeAudit(dir, r) })(
+      { tool: 'Bash', args: { command: 'curl -H "Authorization: {{SECRET_pssbxesn}}"' } },
+      out,
+    );
+    expect(out.cancel).toBeUndefined();
+    const recent = readRecentAudit(dir);
+    expect(recent[0].decision).toBe('fail-open');
+    expect(recent[0].command).not.toContain('{{SECRET_pssbxesn}}');
+  });
+});

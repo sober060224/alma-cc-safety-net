@@ -13,12 +13,12 @@
 
 ## Features
 
-- **Shell command guard:** checks `Bash` (`shell: "auto"`) and `PowerShell` (`shell: "powershell"`) commands via the upstream command analyzer (`git reset --hard`, recursive forced deletes, destructive pipelines, etc.).
+- **Shell command guard:** checks `Bash` (`shell: "auto"`), `PowerShell` and `pwsh` (`shell: "powershell"`) commands via the upstream command analyzer (`git reset --hard`, recursive forced deletes, destructive pipelines, etc.). Tool names are matched case-insensitively, so `BASH` or `PWSH` are guarded too.
 - **Non-shell tool guard:** routes `Read`/`Write`/`Edit`/`MultiEdit`/`NotebookEdit`/`EditHashline`/`Glob`/`Grep`/`LS` and other tools through upstream's tool classification (`E(toolName)`: `patch` / `grep` / `glob` / `path` / `unknown`), protecting policy files (`.cc-safety-net/policy.json`), git metadata, and secret paths (`.env`, private keys, cloud credentials).
-- **`run_script` `sh()` guard:** extracts literal `sh("...")` / `sh('...')` / ``sh(`...`)`` string arguments from `run_script`'s `args.code` and checks each command string.
+- **`run_script` `sh()` guard:** extracts literal `sh("...")` / `sh('...')` / ``sh(`...`)`` (template literal without `${}`) string arguments from `run_script`'s `args.code` and checks each command string. Template literals with `${}` interpolation and other dynamic forms are counted as unparsed.
 - **Shared configuration with pi / upstream:** reads `CC_SAFETY_NET_HOME` (default `~/.cc-safety-net`), project-level `.cc-safety-net/policy.json`, custom rulebooks, and `CC_SAFETY_NET_LEVEL` / `CC_SAFETY_NET_STRICT` / `CC_SAFETY_NET_PARANOID*` / `CC_SAFETY_NET_PROJECT_TIGHTEN_ONLY`.
 - **Official failure semantics:** explicit `deny` decisions always block. Engine errors and dynamic-import failures **fail open** by default and are audited — matching upstream — unless `CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE=1` (or `true`) turns them fail-closed.
-- **Redacted audit trail & notifications:** appends `audit.jsonl` (redacted with upstream's secret redactor) and fires an Alma desktop notification containing `ruleId` and `reason` on every block.
+- **Redacted audit trail & notifications:** writes an audit record to `audit.jsonl` for **every evaluation, including allow decisions** (fail-open records are redacted too, via the upstream redactor or a local fallback when the engine failed to load), and fires an Alma desktop notification containing `ruleId` and `reason` on every block.
 - **`/cc-safety-net` prompt command:** rewrites `/cc-safety-net` and `/cc-safety-net logs` into model instructions carrying the upstream official guide or a request to summarize recent audit entries.
 
 ## Demo
@@ -102,10 +102,21 @@ All official upstream environment variables work because the plugin invokes the 
 ## Known limitations
 
 - **Block reason is not returned to the model:** Alma's `output.cancel = true` hardcodes the tool error text `Tool execution cancelled by plugin hook: <tool>`. The model only sees that generic line and may retry a rephrased command; users must read notifications or `audit.jsonl` for `reason`/`ruleId`.
-- **`run_script` coverage is best-effort static extraction:** Only string literals in `sh("...")` are extracted. Dynamic expressions (`sh("rm -rf " + dir)`), template `${}` substitutions, variable indirection (`sh(cmd)`), or `execSync`/`almaTool("Bash", ...)` calls inside `code` are **not** checked — they fail open and are counted under `ruleId: "run_script.unparsed-sh"` in `audit.jsonl`. (Note: `almaTool("Bash", ...)` goes through Alma's `/api/tools/invoke` and therefore *does* pass through `tool.willExecute`.)
+- **`run_script` coverage is best-effort static extraction:** Only string literals in `sh(...)` (single, double quotes, or backticks without `${}`) are extracted. Dynamic expressions (`sh("rm -rf " + dir)`), template `${}` substitutions, variable indirection (`sh(cmd)`), or `execSync` calls inside `code` are **not** checked — they fail open and are counted under `ruleId: "run_script.unparsed-sh"` in `audit.jsonl`.
 - **`cwd` fallback:** `tool.willExecute`'s `context` carries `{threadId, messageId, source, ...}` with no workspace path, and Alma's Bash tool schema has no `cwd` argument. Commands are therefore evaluated against `process.cwd()` of the Alma server unless a thread/workspace cwd is supplied. In isolated threads or threads bound to a different workspace root, project-level `.cc-safety-net/policy.json` may resolve against the wrong directory.
 - **Non-blocking commands are not audited by upstream's CLI log viewer:** use the plugin `status` command or read `audit.jsonl` directly.
 - **Slash commands run a model turn:** Alma has no native slash-command interceptor; `/cc-safety-net` rewrites the user prompt in `chat.message.willSend` so the model answers it.
+
+## Vendored engine loading and upstream upgrades
+
+The plugin loads the vendored upstream engine by directly, dynamically importing the chunk files under `vendor/cc-safety-net/dist/chunks/` from `context.extensionPath` at runtime (through an indirect `new Function('s', 'return import(s)')`, so `bun build` never inlines them into `dist/main.js`). This is deliberate: upstream's `dist/api.js` only exports `checkCommand` for shell command strings, while non-shell tool classification, evaluation, redaction, and the bundled guide live in minified exports of the chunks. Importing a chunk statically would inline ~400 KB into the bundle and create a second module instance with different state.
+
+To upgrade the upstream dependency:
+
+1. Replace `vendor/cc-safety-net/` with the new upstream release's `dist/api.js`, `dist/chunks/`, `LICENSE`, and `package.json` (keep it unmodified).
+2. Read the new chunk filenames from `vendor/cc-safety-net/dist/chunks/` and update the four `dynamicImport(...)` paths in `doLoadEngine` in `src/policy-resolver.ts` (`index-1ncqt359.js`, `index-atntx3e5.js`, `index-pkpjs3ap.js`, `index-9rttc9th.js` in v2.12.7).
+3. Verify the minified export names used there (`E, l, Lt, p, te, ue, h` from the core chunk, `z, ke` from the audit wrapper, `le` from the doc chunk) still exist in the new bundle; `loadEngine` throws `vendor chunk is missing expected function: <name>` if one is missing.
+4. Run `bun test` and `bun run build`, then update the version references in `README.md`, `README.zh-CN.md`, and `CHANGELOG.md`.
 
 ## Development
 

@@ -1,5 +1,5 @@
 import type { AuditRecord } from './audit';
-import { summarizeCommand } from './audit';
+import { localRedact, summarizeCommand } from './audit';
 import type { LoadedEngine } from './policy-resolver';
 import { extractGuardTargets, resolveCwd } from './tool-matcher';
 import { isBlockOnHookFailure } from './config';
@@ -38,11 +38,12 @@ export function createToolGuard(deps: GuardDeps) {
     }
     if (extracted.targets.length === 0) return;
 
+    let redact: (s: string) => string = localRedact;
     for (const target of extracted.targets) {
       let outcome;
       try {
         const engine = deps.getEngine();
-        const redact = (s: string) => { try { return engine.redact(s); } catch { return s; } };
+        redact = (s: string) => { try { return engine.redact(s); } catch { return localRedact(s); } };
         outcome = target.kind === 'command'
           ? engine.evaluateCommand(target.label === 'run_script sh()' ? 'Bash' : toolName, target.command, target.shell, cwd, sessionId)
           : engine.evaluateTool(target.tool, target.args, cwd, sessionId);
@@ -67,7 +68,7 @@ export function createToolGuard(deps: GuardDeps) {
           deps.audit({
             time: new Date().toISOString(),
             tool: toolName,
-            command: summarizeCommand(target.kind === 'command' ? target.command : safeJson(undefined, target.args)),
+            command: summarizeCommand(redact(target.kind === 'command' ? target.command : safeJson(redact, target.args))),
             decision: 'fail-open',
             ruleId: outcome.ruleId,
             reason: outcome.reason,
@@ -81,7 +82,7 @@ export function createToolGuard(deps: GuardDeps) {
         deps.audit({
           time: new Date().toISOString(),
           tool: toolName,
-          command: summarizeCommand(target.kind === 'command' ? target.command : safeJson(undefined, target.args)),
+          command: summarizeCommand(redact(target.kind === 'command' ? target.command : safeJson(redact, target.args))),
           decision: 'deny',
           ruleId: outcome.ruleId,
           reason: outcome.reason,

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1] - 2026-12-30
+
+### Fixed
+- Fail-open audit records are now redacted: they go through the upstream engine redactor, with a local fallback (Authorization/Cookie/X-Api-Key headers, Bearer tokens, `KEY=value` secrets, `sk-`/`gh*_`/JWT tokens) when the engine failed to load.
+- Fail-open downgrade narrowed to unexpected evaluation errors only; explicit `deny` decisions and hook-failure blocks are never downgraded to allow.
+- Shell tool matching is case-insensitive and covers `pwsh` alongside `Bash` and `PowerShell`.
+- `run_script` `sh()` calls written as template literals without `${}` interpolation are extracted and checked; template literals with interpolation are counted under `run_script.unparsed-sh`.
+
+### Changed
+- The plugin status command reports the version read from `manifest.json` instead of a hardcoded string.
+- Removed dead code (`loadCheckCommand`/`CheckCommandResult`/`CheckCommandFn`, `classifyTool`, `blockMessage`, `formattedBlock`, `ExtractResult.skipped`, `classifyNonShellTool`, `EXTRA_PATH_TOOLS`) while keeping the audit record shape unchanged.
+- Tests assert the `ruleId` instead of discarding the assertion; README (EN/ZH) states that an audit record is written on every evaluation (including allow), drops the contradictory `almaTool("Bash")` wording, and documents the direct dynamic import of the vendor chunk plus the upstream upgrade steps.
+- `vendor/` is unchanged (upstream v2.12.7).
+
 ## [0.1.0] - 2026-12-30
 
 Initial public release — community Alma port of CC Safety Net v2.12.7.
