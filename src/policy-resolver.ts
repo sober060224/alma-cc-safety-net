@@ -11,8 +11,8 @@ export interface EvaluationOutcome {
 
 export interface LoadedEngine {
   // Run upstream guard on a command (shell mode: auto/posix/powershell) or non-shell tool input.
-  evaluateCommand: (toolName: string, command: string, shell: string, cwd: string, sessionId?: string | null) => EvaluationOutcome;
-  evaluateTool: (toolName: string, args: Record<string, unknown>, cwd: string, sessionId?: string | null) => EvaluationOutcome;
+  evaluateCommand: (toolName: string, command: string, shell: string, cwd: string) => EvaluationOutcome;
+  evaluateTool: (toolName: string, args: Record<string, unknown>, cwd: string) => EvaluationOutcome;
   redact: (text: string) => string;
   guide: string | null;
 }
@@ -54,7 +54,7 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
   }
   if (doc !== null && typeof doc.le !== 'string') throw new Error('vendor chunk is missing expected export: le');
 
-  function runExtraction(ex: any, sessionId: string | null | undefined): EvaluationOutcome {
+  function runExtraction(ex: any): EvaluationOutcome {
     const env = l(); // captures process.env (CC_SAFETY_NET_* incl. LEVEL/STRICT/PARANOID) at call time
     const blockOnFailure = isBlockOnHookFailure(env.env ? Object.fromEntries(env.env) : process.env);
     const failOpen = !blockOnFailure;
@@ -105,25 +105,25 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
   }
 
   return {
-    evaluateCommand(toolName, command, shell, cwd, sessionId) {
+    evaluateCommand(toolName, command, shell, cwd) {
       const env = l();
       const ctx = cwdContext(cwd, env.paths);
       const ex = p(toolName, { command }, { kind: 'command', shell }, ctx, command);
-      return runExtraction(ex, sessionId);
+      return runExtraction(ex);
     },
-    evaluateTool(toolName, args, cwd, sessionId) {
+    evaluateTool(toolName, args, cwd) {
       const env = l();
       const ctx = cwdContext(cwd, env.paths);
       const routeKind = toolName.toLowerCase() === 'edithashline' ? 'path' : E(toolName);
       const ex = p(toolName, args, { kind: routeKind }, ctx, null);
-      const primary = runExtraction(ex, sessionId);
+      const primary = runExtraction(ex);
       if (primary.decision !== 'allow' || routeKind === 'path') return primary;
       // Engine route E() misses non-standard path keys (source/old_path/etc.) and tools it
       // classifies as 'unknown' (Move, Rename, Copy, EditFile, DeleteFile...). Re-check extracted
       // path values through upstream's path route so secret/policy/git rules apply uniformly.
       for (const candidate of collectPathCandidates(args)) {
         const extra = p(toolName, { file_path: candidate }, { kind: 'path' }, ctx, null);
-        const outcome = runExtraction(extra, sessionId);
+        const outcome = runExtraction(extra);
         if (outcome.decision !== 'allow') return outcome;
       }
       return primary;

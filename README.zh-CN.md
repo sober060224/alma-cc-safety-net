@@ -124,7 +124,7 @@ curl -X POST http://localhost:23001/api/plugins \
 ## 已知限制（运行时边界，非遗漏规则）
 
 - **拦截原因不回传给模型：** Alma 只给模型看 `Tool execution cancelled by plugin hook: <tool>`，完整 `ruleId`/`reason` 请看桌面通知或 `audit.jsonl`。
-- **`run_script` 静态提取边界：** 只把裸调用 `sh`/`execSync`/`exec`/`spawnSync` 中的字符串字面量及其 `+` 拼接直接作为 shell 命令送检；`alma("subcmd")` 字面量会还原为 `alma subcmd` 走同一套上游命令检查（因此 `alma("git reset --hard")` 会被拦截）。无法静态解析为受检命令串的调用——点号方法调用（`cp.execSync(...)`、`require("child_process").execSync(...)`）、局部函数别名（`const s = sh; s(...)`、`const s = globalThis.sh; s(...)`）以及运行期动态值（`sh(cmdVar)`、`sh("rm -rf " + dir)`、带 `${}` 模板）——一律 fail-open：只累加 unparsed 计数并写入 `decision: "allow"`、`ruleId: "run_script.unparsed-sh"` 的审计记录，不会仅因未解析而拦截。
+- **`run_script` 静态提取边界：** 只把裸调用 `sh`/`execSync`/`exec`/`spawnSync` 中的字符串字面量及其 `+` 拼接直接作为 shell 命令送检；`alma("subcmd")` 字面量会还原为 `alma subcmd` 走同一套上游命令检查（因此 `alma("git reset --hard")` 会被拦截）。由于 `alma("...")` 整串会按命令行送检，参数里未加引号的危险词序列可能命中上游字符串级检查；把内部检索词用引号包起来即可避免这类误报。无法静态解析为受检命令串的调用——点号方法调用（`cp.execSync(...)`、`require("child_process").execSync(...)`）、局部函数别名（`const s = sh; s(...)`、`const s = globalThis.sh; s(...)`）以及运行期动态值（`sh(cmdVar)`、`sh("rm -rf " + dir)`、带 `${}` 模板）——一律 fail-open：只累加 unparsed 计数并写入 `decision: "allow"`、`ruleId: "run_script.unparsed-sh"` 的审计记录，不会仅因未解析而拦截。
 - **`cwd` 回退：** 当前 Alma 的 `tool.willExecute` context 不含工作区路径，若 `args.cwd` 也未传，项目级 `.cc-safety-net/policy.json` 会按 Alma 服务进程 `cwd` 解析。
 - **`/cc-safety-net` 仍需过一轮模型：** 在 `chat.message.willSend` 改写提示词（支持 `/cc-safety-net` 与 `/cc-safety-net logs`）。
 

@@ -1,10 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.3] - 2026-12-30
+
+### Added
+- `run_script` / `run_code` static extraction now also recognizes literal `alma("subcmd")` calls (reconstructed as `alma subcmd` and checked through upstream `evaluateCommand`, so `alma("git reset --hard")` is denied) and static `+` concatenations of string literals (#6).
+- Calls that cannot be statically resolved into a checked command string — dot-prefixed method calls (`cp.execSync(...)`, `require(...).execSync(...)`, `obj.sh(...)`), simple local `sh` aliases (`const s = sh; s(...)`), and dynamic arguments (`sh(cmdVar)`, template `${}` interpolation, non-literal `+` operands) — now increment the unparsed count and write an allow audit record with `ruleId: "run_script.unparsed-sh"` (never blocked on that path) (#6).
+
+### Fixed
+- Stopped the upstream engine from writing its own session audit logs under `~/.cc-safety-net/logs/` by passing `audit.getSessionId: () => null` to upstream `z()`; plugin `context.storagePath/audit.jsonl` is now the sole audit destination (historical upstream logs are left untouched). Removed unused `CODE_ARG_NAMES` constant (#7).
+- Path extraction now collects `files` and `paths` array keys, `EditHashline` matching is case-insensitive, and a real `transparent_wrappers` seam test was added (#8).
+- Updated `/cc-safety-net` prompt context and README (EN/ZH) Known limitations / audit-wording to document `alma(...)` extraction, `run_script.unparsed-sh` fail-open auditing, and the false-positive note that unquoted dangerous word sequences inside `alma("...")` arguments may be caught by string-level checks (quote inner search terms to avoid it). Removed unused `sessionId` pass-through parameter from the internal engine wrapper (`runExtraction`, `evaluateCommand`, `evaluateTool`). Clarified local ADR 0003 to match current extractor behavior (local-only, not committed).
 
 ### Removed
 - Removed the local Alma-port-only rule `alma.lead-multiline-positional-brief` (blocking multiline positional briefs to `alma lead spawn` / `alma lead send` without `--file`) along with its tests and docs: it is a functional-correctness guard, not a security policy. The guard now only enforces upstream CC Safety Net security policy (including user-configured upstream custom rulebooks).
-## [0.1.2] - 2026-12-30
 
 ## [0.1.2] - 2026-12-30
 
