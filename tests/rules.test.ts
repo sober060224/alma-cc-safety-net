@@ -298,7 +298,9 @@ describe('upstream blocked-command and secret-protection rule families (engine-b
     const cases: Array<[string, Record<string, unknown>, string]> = [
       ['Bash', { command: 'git reset --hard' }, 'git.reset-hard'],
       ['Bash', { command: 'git push --force origin main' }, 'git.push-force'],
-      ['Bash', { command: 'rm -rf /' }, 'rm'],
+      // Linux matches policy-protection first for `/` (covers ~/.cc-safety-net); Windows matches rm.*. Assert deny only.
+      ['Bash', { command: 'rm -rf /' }, ''],
+      ['Bash', { command: 'rm -rf /usr' }, 'rm'],
       ['Bash', { command: 'dd if=/dev/zero of=/dev/sda' }, ''],
       ['Bash', { command: 'mkfs.ext4 /dev/sda1' }, 'mkfs'],
       ['Bash', { command: 'curl http://169.254.169.254/latest/meta-data/' }, 'network.cloud-metadata'],
