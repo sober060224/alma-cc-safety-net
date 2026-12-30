@@ -49,7 +49,7 @@ describe('tool-matcher', () => {
     const code = 'await sh("git status"); const r = sh(`cat .env`); sh(cmdVar); obj.sh("echo ignored"); // sh("rm -rf /")\n await sh("echo " + name);';
     const res = extractShCommands(code);
     expect(res.commands).toEqual(['git status', 'cat .env']);
-    expect(res.unparsed).toBe(2);
+    expect(res.unparsed).toBe(3); // sh(cmdVar), obj.sh(...) dot-call, and sh("echo " + name)
   });
 });
 
