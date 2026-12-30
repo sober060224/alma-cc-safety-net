@@ -1,0 +1,21 @@
+{
+  "id": "alma-cc-safety-net",
+  "name": "CC Safety Net",
+  "version": "0.1.0",
+  "description": "Community Alma port of cc-safety-net: blocks destructive shell commands and secret file access via tool.willExecute (fail-closed)",
+  "author": "sober060224",
+  "main": "main.ts",
+  "homepage": "https://github.com/sober060224/alma-cc-safety-net",
+  "repository": "https://github.com/sober060224/alma-cc-safety-net",
+  "license": "MIT",
+  "keywords": ["alma", "security", "safety", "hook", "cc-safety-net"],
+  "engines": { "alma": ">=0.1.0" },
+  "type": "integration",
+  "permissions": ["filesystem:read", "filesystem:write"],
+  "activationEvents": ["onStartup"],
+  "contributes": {
+    "commands": [
+      { "id": "status", "title": "CC Safety Net: Status", "description": "Show config home and recent safety decisions" }
+    ]
+  }
+}
