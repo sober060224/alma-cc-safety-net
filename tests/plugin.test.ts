@@ -211,6 +211,57 @@ describe('plugin entry tool.willExecute seam', () => {
       seam.close();
     }
   });
+
+  test('blocks array-valued files/paths keys containing .env and allows safe arrays', async () => {
+    const seam = await setupSeam();
+    try {
+      expect(await seam.run({ tool: 'ReadManyFiles', args: { files: ['README.md', '.env'] }, context: {} })).toBe(true);
+      expect(await seam.run({ tool: 'ReadManyFiles', args: { paths: ['.env'] }, context: {} })).toBe(true);
+      expect(await seam.run({ tool: 'ReadManyFiles', args: { files: ['README.md'] }, context: {} })).toBe(false);
+      expect(seam.audit().filter((r) => r.ruleId === 'secret.basename.env' && r.decision === 'deny').length).toBeGreaterThanOrEqual(2);
+    } finally {
+      seam.close();
+    }
+  });
+
+  test('matches EditHashline path checks case-insensitively', async () => {
+    const seam = await setupSeam();
+    try {
+      for (const tool of ['EditHashline', 'edithashline', 'EdItHaShLiNe']) {
+        expect(await seam.run({ tool, args: { file_path: '.env' }, context: {} })).toBe(true);
+      }
+    } finally {
+      seam.close();
+    }
+  });
+
+  test('applies transparent_wrappers from a temporary CC_SAFETY_NET_HOME rule.json', async () => {
+    const home = tempDir();
+    fs.mkdirSync(path.join(home, 'rules'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'rules', 'rule.json'), JSON.stringify({
+      version: 1, rules: [], transparent_wrappers: ['rtk'],
+    }));
+    const prevHome = process.env.CC_SAFETY_NET_HOME;
+    try {
+      // Control: without user rule.json transparent_wrappers, wrapped dd is not seen as a command.
+      const emptyHome = tempDir();
+      process.env.CC_SAFETY_NET_HOME = emptyHome;
+      const plainSeam = await setupSeam();
+      try {
+        expect(await plainSeam.run({ tool: 'Bash', args: { command: 'rtk dd if=/dev/zero of=/dev/sda' }, context: {} })).toBe(false);
+      } finally { plainSeam.close(); }
+
+      process.env.CC_SAFETY_NET_HOME = home;
+      const seam = await setupSeam();
+      try {
+        expect(await seam.run({ tool: 'Bash', args: { command: 'rtk dd if=/dev/zero of=/dev/sda' }, context: {} })).toBe(true);
+        expect(seam.audit().some((r) => r.ruleId === 'dd.device-write' && r.decision === 'deny')).toBe(true);
+      } finally { seam.close(); }
+    } finally {
+      if (prevHome === undefined) delete process.env.CC_SAFETY_NET_HOME;
+      else process.env.CC_SAFETY_NET_HOME = prevHome;
+    }
+  });
 });
 
 function pathToFileUrl(p: string): string {

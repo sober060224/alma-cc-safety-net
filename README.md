@@ -122,7 +122,7 @@ Legacy `SAFETY_NET_*` aliases and `CC_SAFETY_NET_AUDIT_SCOPE` / `CC_SAFETY_NET_D
 
 **Working directory (`cwd`):** resolved in order `args.cwd` → `input.context.cwd` / `input.context.workspacePath` → `process.cwd()` of the Alma server process.
 
-**State & audit location:** `context.storagePath` (`%APPDATA%/alma/plugin-storage/alma-cc-safety-net/` on Windows), falling back to `context.globalStoragePath` or `~/.config/alma/cc-safety-net`. Files: `audit.jsonl` (append-only JSONL, records every evaluation including allow and `run_script.unparsed-sh` counts) and `last-decision.json`.
+**State & audit location:** `context.storagePath` (`%APPDATA%/alma/plugin-storage/alma-cc-safety-net/` on Windows), falling back to `context.globalStoragePath` or `~/.config/alma/cc-safety-net`. Files: `audit.jsonl` (append-only JSONL, records each evaluation that has at least one check target (including allow and `run_script.unparsed-sh` counts); evaluations with zero targets only write `run_script.unparsed-sh` records and return early without target audit entries) and `last-decision.json`.
 
 ## Known limitations (runtime boundaries, not unimplemented rules)
 

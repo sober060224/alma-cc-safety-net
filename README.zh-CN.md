@@ -119,7 +119,7 @@ curl -X POST http://localhost:23001/api/plugins \
 
 **`cwd` 解析顺序：** `args.cwd` → `input.context.cwd` / `input.context.workspacePath` → Alma 服务进程的 `process.cwd()`。
 
-**审计位置：** `context.storagePath`（Windows 下 `%APPDATA%/alma/plugin-storage/alma-cc-safety-net/`）下的 `audit.jsonl`（每次评估含放行、以及 `run_script.unparsed-sh` 计数都会写）与 `last-decision.json`。
+**审计位置：** `context.storagePath`（Windows 下 `%APPDATA%/alma/plugin-storage/alma-cc-safety-net/`）下的 `audit.jsonl`（每次至少有一个检查目标的评估都会写（含放行，以及 `run_script.unparsed-sh` 计数）；目标数为 0 的评估提前返回、不写目标审计记录）与 `last-decision.json`。
 
 ## 已知限制（运行时边界，非遗漏规则）
 
