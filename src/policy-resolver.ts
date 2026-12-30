@@ -114,9 +114,43 @@ async function doLoadEngine(extensionPath: string): Promise<LoadedEngine> {
       const ctx = cwdContext(cwd, env.paths);
       const routeKind = toolName === 'EditHashline' ? 'path' : E(toolName);
       const ex = p(toolName, args, { kind: routeKind }, ctx, null);
-      return runExtraction(ex, sessionId);
+      const primary = runExtraction(ex, sessionId);
+      if (primary.decision !== 'allow' || routeKind === 'path') return primary;
+      // Engine route E() misses non-standard path keys (source/old_path/etc.) and tools it
+      // classifies as 'unknown' (Move, Rename, Copy, EditFile, DeleteFile...). Re-check extracted
+      // path values through upstream's path route so secret/policy/git rules apply uniformly.
+      for (const candidate of collectPathCandidates(args)) {
+        const extra = p(toolName, { file_path: candidate }, { kind: 'path' }, ctx, null);
+        const outcome = runExtraction(extra, sessionId);
+        if (outcome.decision !== 'allow') return outcome;
+      }
+      return primary;
     },
     redact: (text: string) => te(text),
     guide: typeof doc?.le === 'string' ? doc.le.slice(doc.le.indexOf('# CC Safety Net')).trimEnd() : null,
   };
+}
+
+// Path-bearing argument keys beyond the engine's built-in list, plus values nested in
+// edits[] items and Move/Copy-style source/destination pairs.
+const EXTRA_PATH_KEYS = new Set([
+  'source', 'source_file', 'source_path', 'old_path', 'oldpath',
+  'destination', 'destination_path', 'new_path', 'target', 'target_path',
+  'dir', 'directory', 'dirpath', 'from', 'to',
+]);
+
+function collectPathCandidates(args: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const [key, value] of Object.entries(args)) {
+    const lk = key.toLowerCase();
+    if (EXTRA_PATH_KEYS.has(lk)) {
+      if (typeof value === 'string' && value.trim()) out.push(value);
+      else if (Array.isArray(value)) for (const v of value) if (typeof v === 'string' && v.trim()) out.push(v);
+    } else if (lk === 'edits' && Array.isArray(value)) {
+      for (const item of value) {
+        if (item && typeof item === 'object') out.push(...collectPathCandidates(item as Record<string, unknown>));
+      }
+    }
+  }
+  return out;
 }

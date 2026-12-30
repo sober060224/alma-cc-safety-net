@@ -1,6 +1,6 @@
 # alma-cc-safety-net
 
-> Block destructive commands and secret-file access in Alma, with the exact upstream CC Safety Net v2.12.7 engine.
+> Block destructive commands and secret-file access in Alma, using the unmodified upstream CC Safety Net v2.12.7 engine.
 
 [中文说明 / Chinese README](README.zh-CN.md)
 
@@ -9,29 +9,61 @@
 ![License](https://img.shields.io/github/license/sober060224/alma-cc-safety-net)
 ![Alma](https://img.shields.io/badge/Alma-plugin-8b5cf6)
 
-> **NOTE — Community port:** This is an independent, unofficial Alma port of [**cc-safety-net**](https://github.com/kenryu42/cc-safety-net) by **J Liew** (MIT). The upstream v2.12.7 engine is vendored unmodified under `vendor/cc-safety-net/`; this plugin adds the Alma `tool.willExecute` adapter.
+> **NOTE — Community port:** This is an independent, unofficial Alma port of [**cc-safety-net**](https://github.com/kenryu42/cc-safety-net) by **J Liew** (MIT). The upstream v2.12.7 engine is vendored unmodified under `vendor/cc-safety-net/`; this plugin hooks Alma's `tool.willExecute` event and invokes upstream's core pipeline (`E`, `l`, `Lt`, `p`, `z`, `ue`, `te` from the engine chunks), so all upstream built-in rule families, policies, custom rulebooks, and environment flags run the exact upstream code.
 
-## Features
+## Upstream rule coverage (v2.12.7)
 
-- **Shell command guard:** checks `Bash` (`shell: "auto"`), `PowerShell` and `pwsh` (`shell: "powershell"`) commands via the upstream command analyzer (`git reset --hard`, recursive forced deletes, destructive pipelines, etc.). Tool names are matched case-insensitively, so `BASH` or `PWSH` are guarded too.
-- **Non-shell tool guard:** routes `Read`/`Write`/`Edit`/`MultiEdit`/`NotebookEdit`/`EditHashline`/`Glob`/`Grep`/`LS` and other tools through upstream's tool classification (`E(toolName)`: `patch` / `grep` / `glob` / `path` / `unknown`), protecting policy files (`.cc-safety-net/policy.json`), git metadata, and secret paths (`.env`, private keys, cloud credentials).
-- **`run_script` `sh()` guard:** extracts literal `sh("...")` / `sh('...')` / ``sh(`...`)`` (template literal without `${}`) string arguments from `run_script`'s `args.code` and checks each command string. Template literals with `${}` interpolation and other dynamic forms are counted as unparsed.
-- **Shared configuration with pi / upstream:** reads `CC_SAFETY_NET_HOME` (default `~/.cc-safety-net`), project-level `.cc-safety-net/policy.json`, custom rulebooks, and `CC_SAFETY_NET_LEVEL` / `CC_SAFETY_NET_STRICT` / `CC_SAFETY_NET_PARANOID*` / `CC_SAFETY_NET_PROJECT_TIGHTEN_ONLY`.
-- **Official failure semantics:** explicit `deny` decisions always block. Engine errors and dynamic-import failures **fail open** by default and are audited — matching upstream — unless `CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE=1` (or `true`) turns them fail-closed.
-- **Redacted audit trail & notifications:** writes an audit record to `audit.jsonl` for **every evaluation, including allow decisions** (fail-open records are redacted too, via the upstream redactor or a local fallback when the engine failed to load), and fires an Alma desktop notification containing `ruleId` and `reason` on every block.
-- **`/cc-safety-net` prompt command:** rewrites `/cc-safety-net` and `/cc-safety-net logs` into model instructions carrying the upstream official guide or a request to summarize recent audit entries.
+Every upstream rule family documented in the [official docs](https://github.com/kenryu42/cc-safety-net) (and [ccsafetynet.com](https://ccsafetynet.com/docs)) is evaluated by the vendored engine, and all of them are active in this plugin:
+
+| Upstream rule family | Examples | Status in this plugin |
+|---|---|---|
+| Catastrophic filesystem/device rules | `rm -rf /`, fork bombs, `mkfs`, `dd` writing raw devices | Enforced (`rm.*`, `device.*`, etc.) |
+| Git destructive rules | `git reset --hard`, `git push --force`, `git clean -fd`, branch/history destruction | Enforced (`git.*`); relaxable only via upstream `policy.json` overrides or worktree mode |
+| Filesystem destructive rules | Recursive/force deletes on sensitive targets, dangerous `find -delete`, permission destruction | Enforced (`rm.*`, `find.*`) |
+| Device & disk commands | Formatting, partitioning, raw disk overwrite | Enforced |
+| Network commands | Cloud metadata `169.254.169.254`, reverse shells, dangerous `curl`/`wget` pipes or uploads | Enforced (`network.*`); Strict additionally blocks remote uploads |
+| `unshare` / user namespaces | Privilege/sandbox bypass via `unshare` | Enforced |
+| Git metadata protection | Writing `.git/hooks/*` or git metadata from non-file/shell paths | Enforced (`guard.git-metadata`); `.git/config` write is allowed per upstream policy |
+| Protected `policy.json` | Writing/editing `.cc-safety-net/policy.json` or rule config | Enforced (`guard.policy-config`); `Read` of policy files is allowed |
+| PowerShell commands | Destructive `Remove-Item -Recurse -Force`, PowerShell encoded/obfuscated commands | Enforced via `powershell` shell mode |
+| Shell wrappers & interpreter one-liners | `bash -c`, `sh -c`, `python -c`/`node -e` dangerous payloads (Paranoid blocks all one-liners) | Enforced |
+| Container runs | Privileged/host-mounted destructive container runs | Enforced |
+| Heredocs & scripts run from file | Unverifiable heredocs (Strict blocks unsupported ones), script file payloads | Enforced per upstream level semantics |
+| Unparseable / oversized command text | `analysis.limit` (always blocks on limit), `analysis.strict-unparseable` (Strict/Paranoid) | Enforced |
+| Secret protection — basename rules | `.env`, `.env.*` (except `.env.example` etc. exemptions), `.npmrc`, `.netrc`, `.git-credentials` | Enforced (`secret.basename.*`) |
+| Secret protection — home directory rules | `~/.ssh/id_*`, `~/.aws/credentials`, `~/.gnupg`, kube/docker/git credentials | Enforced (`secret.home.*`) |
+| Secret protection — key-variant & extension rules | Private keys, `id_rsa`/`id_ed25519` variants, `.pem`/`.key`/`.p12` extensions | Enforced (`secret.extension.*`, etc.) |
+| Secret protection — coding CLI credential tier (on by default) | Claude Code / Codex / OpenAI / Gemini CLI credential stores | Enforced |
+| Secret protection — coding CLI config tier (off by default) | CLI config files containing auth settings | Controlled by upstream policy (off by default, matching upstream) |
+| User `denyPaths` / allow exemptions | `policy.json` `deny_paths` and `allow_paths` | Enforced via upstream policy engine |
+| Custom rulebooks (`rulebook_version` 1 and 2) | `rules` + `subcommand`/`block_args` (v1), `command` + `match.command_path`/`any_args`/`exclude_args` (v2), `overrides` | Enforced, live-reloaded from disk on every tool call (`custom.<book>/<rule>`) |
+| `transparent_wrappers` & `command_tools` | Custom wrapper commands (e.g. `rtk`), community shell tools (`ops_bash`, custom `command` arg, `cwd` arg or `false`) | Enforced via `rule.json` evaluation inside the engine |
+
+## Tool and argument coverage
+
+| Category | Tool names (shell names case-insensitive) | Arguments inspected | Route / mode |
+|---|---|---|---|
+| Shell commands | `Bash`, `PowerShell`, `pwsh`, `sh`, `zsh`, `cmd` (plus `BASH`, `PWSH`, etc.) | `command`, `script`, `cmd` (string or array of strings) | Upstream command analysis (`auto` for `Bash`/`cmd`, `powershell` for PowerShell/pwsh, `posix` for sh/zsh) |
+| File/path tools — upstream native routes | `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `EditHashline`, `WriteFile`, `ReadFile`, `ReplaceFileContent`, `LS`, `ListDir`, `Glob`, `Grep` | `path`, `file_path`, `filePath`, `notebook_path`, `target_file`, `destination`, `edits[].file_path` (engine keys); `Glob` checks `pattern` and `path`; `Grep` checks `path` (`pattern` is a search regex, not a path) | Upstream `E()` route (`path` / `glob` / `grep`) |
+| File/path tools — explicit fallback | `EditFile`, `DeleteFile`, `Move`, `Rename`, `Copy`, and any other non-shell tool | Standard keys plus `source`, `source_file`, `source_path`, `old_path`, `oldpath`, `destination`, `destination_path`, `new_path`, `target`, `target_path`, `dir`, `directory`, `dirpath`, `from`, `to`, and nested `edits[]` path fields | Primary `E()` route first; if `allow` and route is not `path`, each extra path candidate is re-checked via upstream `path` route |
+| Patch tools | `apply_patch`, `Patch` | `patch`, `input` (upstream patch parser) | Upstream `patch` route (`E()`) plus path fallback |
+| Code-execution tools | `run_script`, `run_code` | `code` or `script`: static string literals and `+` concatenation of literals in `sh(...)`, `execSync(...)`, `exec(...)`, `spawnSync(...)` (backticks without `${}` supported) | Each extracted string checked as a shell command (`auto`) |
+
+**Local rule — Alma port only (NOT an upstream CC Safety Net rule):**
+- **`alma.lead-multiline-positional-brief`** (implemented in `src/guard.ts`): denies shell commands that call `alma lead spawn` or `alma lead send` with a **multiline positional brief** (a real newline inside a quoted positional argument) and **without `--file`**. `alma lead spawn ... --file <path>` and `--file -` are allowed, as are single-line positional briefs and literal `\n` text escapes. Reason given: write the brief to a file and pass `--file <path>` or `--file -` so multiline briefs are not truncated. This is a local port guard and is clearly distinct from upstream `custom.*` or built-in ruleIds.
 
 ## Demo
-
-Real behavior from tests against the vendored engine:
 
 | Input | Result |
 |---|---|
 | `Bash` `git reset --hard` | Cancelled (`git.reset-hard`) |
-| `Read` `{"file_path": ".env"}` | Cancelled (`secret.basename.env`) |
+| `sh` `cat .env` / `cmd` `git reset --hard` | Cancelled (`secret.basename.env` / `git.reset-hard`) |
+| `Read` `{"file_path": ".env"}`, `Move` `{"source": ".env", "destination": "x"}` | Cancelled (`secret.basename.env`) |
 | `Write` / `Edit` `.cc-safety-net/policy.json` | Cancelled (`guard.policy-config`) |
-| `run_script` code `await sh("git reset --hard")` | Cancelled (`git.reset-hard`) |
-| `Read` `README.md` / `echo hello` | Allowed |
+| `apply_patch` adding `.env` | Cancelled (`secret.basename.env`) |
+| `run_script` code `execSync("git reset " + "--hard")` | Cancelled (`git.reset-hard`) |
+| `Bash` `alma lead spawn alma "part1\npart2"` (real newline, no `--file`) | Cancelled (`alma.lead-multiline-positional-brief`, local rule) |
+| `Bash` `alma lead spawn alma --file /tmp/brief.md` / `Read` `README.md` / `echo hello` | Allowed |
 
 **What the model actually sees on a block** (Alma's fixed message for `output.cancel = true`):
 
@@ -39,11 +71,7 @@ Real behavior from tests against the vendored engine:
 Tool execution cancelled by plugin hook: Bash
 ```
 
-Meanwhile the **user** gets a desktop notification with the full rule and reason, and the redacted record is appended to `audit.jsonl`:
-
-```json
-{"time":"2026-12-30T09:35:20.000Z","tool":"Bash","command":"git reset --hard","decision":"deny","ruleId":"git.reset-hard","reason":"git reset --hard destroys all uncommitted changes permanently. Use 'git stash' first.","cwd":"D:/repo","cwdSource":"fallback"}
-```
+Meanwhile the **user** gets a desktop notification with the full `ruleId` and redacted `reason`, and the redacted record is appended to `audit.jsonl`.
 
 ## Install
 
@@ -70,53 +98,51 @@ Or use **Settings → Plugins → Install** in the Alma desktop app with the Git
 
 > **Avoid double-blocking:** If you run another `cc-safety-net` hook plugin for the same Alma instance (such as the older combined `alma-ponytail-safety`), disable its Bash guard or use only one safety plugin so commands are not checked twice.
 
-## Usage
-
-- **Protection scope:** `Bash` and `PowerShell` commands; non-shell file/search tools mapped by upstream `E()` (plus `EditHashline` → `path`); literal `sh(...)` calls inside `run_script`.
-- **Commands:**
-  - `alma-cc-safety-net.status` (via REST `/api/plugins/execute-command` with `{"commandId":"alma-cc-safety-net.status"}`, or the desktop command UI): returns `configHome`, `stateDir`, `vendorLoaded`, `blockOnHookFailure`, active `CC_SAFETY_NET_*` env vars, and the 10 most recent audit records.
-  - `/cc-safety-net` typed in chat: asks the model to explain CC Safety Net using the bundled upstream guide.
-  - `/cc-safety-net logs` typed in chat: asks the model to read `audit.jsonl` and summarize the last 15 entries.
-
 ## Configuration
 
-All official upstream environment variables work because the plugin invokes the upstream core evaluation pipeline with `l()` (which snapshots `process.env`):
+All official upstream environment variables work because the plugin invokes the upstream core evaluation pipeline with `l()` (which snapshots `process.env` on every call):
 
 | Variable | Effect |
 |---|---|
-| `CC_SAFETY_NET_HOME` | User-level policy/rules root (default `~/.cc-safety-net`, containing `policy.json` and `rules/`). |
-| `CC_SAFETY_NET_LEVEL` | `standard` (default), `strict`, or `paranoid`. |
-| `CC_SAFETY_NET_STRICT` | Legacy strict toggle (`1`/`true`). |
-| `CC_SAFETY_NET_PARANOID`, `CC_SAFETY_NET_PARANOID_RM`, `CC_SAFETY_NET_PARANOID_INTERPRETERS` | Paranoid-level toggles. |
-| `CC_SAFETY_NET_PROJECT_TIGHTEN_ONLY` | Only allow project policy to tighten, never loosen, user policy. |
-| `CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE` | `1` or `true` switches engine errors / load failures from fail-open to fail-closed. |
+| `CC_SAFETY_NET_HOME` | User-level config root (default `~/.cc-safety-net`): moves user `policy.json` and `rules/` (`rule.json`, `<book>/rulebook.json`). Does **not** move project files or audit logs. |
+| `CC_SAFETY_NET_LEVEL` | `standard` (default), `strict`, or `paranoid`. Raises `policy.json`'s `safety.level`, never lowers it. |
+| `CC_SAFETY_NET_STRICT` | `1` or `true` forces `fail_closed` (Strict) capability on (blocks unparseable commands, unsupported heredocs, dynamic delete targets, remote uploads, secret-file metadata probes). |
+| `CC_SAFETY_NET_PARANOID` | `1` or `true` forces both `paranoid_rm` and `paranoid_interpreters` on (does not turn on `fail_closed` by itself). |
+| `CC_SAFETY_NET_PARANOID_RM` | `1` or `true` blocks non-temp `rm -r`/`rm -rf`/`find -delete` even inside the working directory. |
+| `CC_SAFETY_NET_PARANOID_INTERPRETERS` | `1` or `true` blocks every interpreter one-liner (`python -c`, `node -e`, etc.). |
+| `CC_SAFETY_NET_WORKTREE` | `1` or `true` relaxes local-discard git rules inside a confirmed linked git worktree. |
+| `CC_SAFETY_NET_PROJECT_TIGHTEN_ONLY` | `1`/`true` only allows project policy to tighten, never weaken, user policy. |
+| `CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE` | `1` or `true` switches hook/engine failures (not explicit denies) from fail-open to fail-closed. |
 
-**Project policy:** `<cwd>/.cc-safety-net/policy.json` and rulebooks apply per upstream semantics (upstream checks `policy.json` at the resolved `cwd` level).
+Legacy `SAFETY_NET_*` aliases and `CC_SAFETY_NET_AUDIT_SCOPE` / `CC_SAFETY_NET_DEBUG` are read by upstream `l()` directly as well.
 
-**Legacy filenames (corrected):** upstream's legacy config files are **`.safety-net.json`** (project) and **`~/.cc-safety-net/config.json`** (user), *not* `safety-net.json`. Legacy files are **not** read on the `checkCommand` / guard evaluation path; migrate them with `npx -y cc-safety-net rule migrate`.
+**Policy and custom rule files:**
+- User scope: `<CC_SAFETY_NET_HOME>/policy.json` and `<CC_SAFETY_NET_HOME>/rules/rule.json` (+ `rules/<name>/rulebook.json`).
+- Project scope: `<cwd>/.cc-safety-net/policy.json` and `<cwd>/.cc-safety-net/rules/rule.json` (+ `rules/<name>/rulebook.json`). Upstream resolves project config at the resolved `cwd` level (not walking parent directories). Rulebooks and `rule.json` are read from disk on every call, so edits apply to the next tool call.
+- `command_tools` in `rule.json` (e.g. `["ops_bash", {"name": "ctx_execute", "command": "code"}]`) promotes community shell tools to full upstream command analysis.
 
-**Working directory (`cwd`):** resolved in order `args.cwd` (if present) → `input.context.workspacePath` / `cwd` (if a future Alma provides it) → fallback `process.cwd()` of the Alma server process. Set `CC_SAFETY_NET_HOME` explicitly when launching Alma if you want a non-default config root.
+**Legacy filenames (corrected):** upstream's legacy config files are **`.safety-net.json`** (project) and **`~/.cc-safety-net/config.json`** (user), *not* `safety-net.json`. Legacy files are **not** read at runtime; migrate them with `npx -y cc-safety-net rule migrate`.
 
-**State & audit location:** `context.storagePath` (`%APPDATA%/alma/plugin-storage/alma-cc-safety-net/` on Windows), falling back to `context.globalStoragePath` or `~/.config/alma/cc-safety-net`. Files: `audit.jsonl` (append-only JSONL) and `last-decision.json`. Note that upstream's `ccsn logs` CLI reads upstream's own `.cc-safety-net/logs/...` directory, whereas this plugin writes its own plugin-state `audit.jsonl` (plus upstream's internal `z()` audit attempt, which only records non-allow outcomes through the upstream pipeline).
+**Working directory (`cwd`):** resolved in order `args.cwd` → `input.context.cwd` / `input.context.workspacePath` → `process.cwd()` of the Alma server process.
 
-## Known limitations
+**State & audit location:** `context.storagePath` (`%APPDATA%/alma/plugin-storage/alma-cc-safety-net/` on Windows), falling back to `context.globalStoragePath` or `~/.config/alma/cc-safety-net`. Files: `audit.jsonl` (append-only JSONL, records every evaluation including allow and `run_script.unparsed-sh` counts) and `last-decision.json`.
 
-- **Block reason is not returned to the model:** Alma's `output.cancel = true` hardcodes the tool error text `Tool execution cancelled by plugin hook: <tool>`. The model only sees that generic line and may retry a rephrased command; users must read notifications or `audit.jsonl` for `reason`/`ruleId`.
-- **`run_script` coverage is best-effort static extraction:** Only string literals in `sh(...)` (single, double quotes, or backticks without `${}`) are extracted. Dynamic expressions (`sh("rm -rf " + dir)`), template `${}` substitutions, variable indirection (`sh(cmd)`), or `execSync` calls inside `code` are **not** checked — they fail open and are counted under `ruleId: "run_script.unparsed-sh"` in `audit.jsonl`.
-- **`cwd` fallback:** `tool.willExecute`'s `context` carries `{threadId, messageId, source, ...}` with no workspace path, and Alma's Bash tool schema has no `cwd` argument. Commands are therefore evaluated against `process.cwd()` of the Alma server unless a thread/workspace cwd is supplied. In isolated threads or threads bound to a different workspace root, project-level `.cc-safety-net/policy.json` may resolve against the wrong directory.
-- **Non-blocking commands are not audited by upstream's CLI log viewer:** use the plugin `status` command or read `audit.jsonl` directly.
-- **Slash commands run a model turn:** Alma has no native slash-command interceptor; `/cc-safety-net` rewrites the user prompt in `chat.message.willSend` so the model answers it.
+## Known limitations (runtime boundaries, not unimplemented rules)
+
+- **Block reason is not returned to the model:** Alma's `output.cancel = true` hardcodes `Tool execution cancelled by plugin hook: <tool>`. Users see the full reason/ruleId in the desktop notification or `audit.jsonl`.
+- **`run_script` static-extraction boundary:** Only literal strings (and `+` concatenations of literals) in `sh`/`execSync`/`exec`/`spawnSync` calls are extracted. Runtime-computed values (`sh(cmdVar)`, `sh("rm -rf " + dir)`, ``sh(`echo ${x}`)``), indirect `child_process` imports called as `cp.execSync(...)`, and dynamically constructed shell syntax cannot be statically evaluated — these fragments fail open and are counted under `ruleId: "run_script.unparsed-sh"`.
+- **`cwd` fallback:** `tool.willExecute`'s `context` in current Alma builds carries `{threadId, messageId, source, ...}` with no workspace path. Unless `args.cwd` is present, project-level `.cc-safety-net/policy.json` resolves against the Alma server process `cwd`.
+- **`/cc-safety-net` runs a model turn:** Alma has no native slash-command interceptor; `/cc-safety-net` and `/cc-safety-net logs` rewrite the user prompt via `chat.message.willSend`.
 
 ## Vendored engine loading and upstream upgrades
 
-The plugin loads the vendored upstream engine by directly, dynamically importing the chunk files under `vendor/cc-safety-net/dist/chunks/` from `context.extensionPath` at runtime (through an indirect `new Function('s', 'return import(s)')`, so `bun build` never inlines them into `dist/main.js`). This is deliberate: upstream's `dist/api.js` only exports `checkCommand` for shell command strings, while non-shell tool classification, evaluation, redaction, and the bundled guide live in minified exports of the chunks. Importing a chunk statically would inline ~400 KB into the bundle and create a second module instance with different state.
+The plugin dynamically imports chunk files under `vendor/cc-safety-net/dist/chunks/` from `context.extensionPath` via an indirect `new Function('s', 'return import(s)')`, so `bun build` never inlines them into `dist/main.js`.
 
-To upgrade the upstream dependency:
-
-1. Replace `vendor/cc-safety-net/` with the new upstream release's `dist/api.js`, `dist/chunks/`, `LICENSE`, and `package.json` (keep it unmodified).
-2. Read the new chunk filenames from `vendor/cc-safety-net/dist/chunks/` and update the four `dynamicImport(...)` paths in `doLoadEngine` in `src/policy-resolver.ts` (`index-1ncqt359.js`, `index-atntx3e5.js`, `index-pkpjs3ap.js`, `index-9rttc9th.js` in v2.12.7).
-3. Verify the minified export names used there (`E, l, Lt, p, te, ue, h` from the core chunk, `z, ke` from the audit wrapper, `le` from the doc chunk) still exist in the new bundle; `loadEngine` throws `vendor chunk is missing expected function: <name>` if one is missing.
-4. Run `bun test` and `bun run build`, then update the version references in `README.md`, `README.zh-CN.md`, and `CHANGELOG.md`.
+To upgrade upstream:
+1. Replace `vendor/cc-safety-net/` with the new upstream `dist/api.js`, `dist/chunks/`, `LICENSE`, and `package.json` (unmodified).
+2. Update the `dynamicImport(...)` paths in `src/policy-resolver.ts` (`index-1ncqt359.js`, `index-pkpjs3ap.js`, `index-9rttc9th.js` in v2.12.7).
+3. Verify the minified export names (`E, l, Lt, p, te, ue, h` from core, `z, ke` from audit wrapper, `le` from doc chunk) still exist.
+4. Run `bun test` and `bun run build`, and update README/CHANGELOG versions.
 
 ## Development
 
@@ -125,7 +151,7 @@ bun build main.ts --target node --format esm --outdir dist
 bun test
 ```
 
-CI (`.github/workflows/ci.yml`) runs `bun build` and `bun test` on every push/PR to `main`.
+CI (`.github/workflows/ci.yml`) runs `bun build` and `bun test` on `ubuntu-latest`. Tests create isolated temporary `CC_SAFETY_NET_HOME`, project, and state directories and never read or write your real user config directory.
 
 ## Credits and License
 

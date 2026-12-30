@@ -15,14 +15,18 @@ export interface ToolCheckTarget {
 
 export type GuardTarget = CommandCheckTarget | ToolCheckTarget;
 
-// Shell tool names -> upstream shell mode. Alma's Bash on Windows may run PowerShell
-// or bash depending on host settings, so upstream "auto" handles detection for Bash.
+// Shell tool names (case-insensitive) -> upstream shell mode.
 const SHELL_TOOLS = new Map<string, ShellKind>([
   ['bash', 'auto'],
   ['powershell', 'powershell'],
   ['pwsh', 'powershell'],
+  ['sh', 'posix'],
+  ['zsh', 'posix'],
+  ['cmd', 'auto'],
 ]);
 
+const COMMAND_ARG_NAMES = ['command', 'script', 'cmd'];
+const CODE_ARG_NAMES = ['code', 'script'];
 
 export interface ExtractResult {
   targets: GuardTarget[];
@@ -31,23 +35,19 @@ export interface ExtractResult {
 
 export function resolveCwd(args: any, context: any): { cwd: string; cwdSource: 'args' | 'context' | 'fallback' } {
   if (typeof args?.cwd === 'string' && args.cwd.trim()) return { cwd: args.cwd, cwdSource: 'args' };
-  // tool.willExecute context is { threadId, messageId, source, ... } with no workspace/cwd
-  // in current Alma builds; accept workspacePath/cwd if a future Alma version adds it.
-  const ctxCwd = context?.workspacePath || context?.cwd;
+  const ctxCwd = context?.cwd || context?.workspacePath;
   if (typeof ctxCwd === 'string' && ctxCwd.trim()) return { cwd: ctxCwd, cwdSource: 'context' };
-  // Fallback: Alma server process cwd, which is not necessarily the thread workspace root.
   return { cwd: process.cwd(), cwdSource: 'fallback' };
 }
 
 export function extractGuardTargets(input: any): ExtractResult {
   if (!input || typeof input.tool !== 'string') return { targets: [], unparsedSh: 0 };
   const tool = input.tool;
+  const lower = tool.toLowerCase();
   const args = input.args && typeof input.args === 'object' ? input.args : {};
 
-  if (tool === 'run_script') {
-    // run_script executes JS/TS in a PTC sandbox whose shell helper is sh(cmd) (confirmed in
-    // server.mjs preamble: globalThis.sh = sh). Extract literal sh("...") commands.
-    const code = typeof args.code === 'string' ? args.code : '';
+  if (lower === 'run_script' || lower === 'run_code') {
+    const code = typeof args.code === 'string' ? args.code : (typeof args.script === 'string' ? args.script : '');
     const { commands, unparsed } = extractShCommands(code);
     return {
       targets: commands.map((command) => ({ kind: 'command', command, shell: 'auto', label: 'run_script sh()' })),
@@ -55,47 +55,42 @@ export function extractGuardTargets(input: any): ExtractResult {
     };
   }
 
-  const shellKind = SHELL_TOOLS.get(tool.toLowerCase());
+  const shellKind = SHELL_TOOLS.get(lower);
   if (shellKind) {
-    const command = typeof args.command === 'string' ? args.command : '';
-    if (!command.trim()) return { targets: [], unparsedSh: 0 };
+    const commands: string[] = [];
+    for (const key of COMMAND_ARG_NAMES) {
+      const v = (args as Record<string, unknown>)[key];
+      if (typeof v === 'string' && v.trim()) commands.push(v);
+      else if (Array.isArray(v)) {
+        for (const item of v) if (typeof item === 'string' && item.trim()) commands.push(item);
+      }
+    }
     return {
-      targets: [{ kind: 'command', command, shell: shellKind, label: tool }],
+      targets: commands.map((command) => ({ kind: 'command', command, shell: shellKind, label: tool })),
       unparsedSh: 0,
     };
   }
 
-  // Non-shell tools: upstream routes every tool through classification E(toolName).
+  // Non-shell tools: pass to upstream classification E() (plus explicit path-route fallback in policy-resolver).
   return {
     targets: [{ kind: 'tool', tool, args }],
     unparsedSh: 0,
   };
 }
 
+const EXEC_CALL_NAMES = new Set(['sh', 'execSync', 'exec', 'spawnSync']);
 
-// Best-effort scanner for sh("..."), sh('...'), sh(`...`) calls in JS/TS source.
-// String literals only: concatenation, variables, or ${} template expressions are counted
-// as unparsed (fail-open for those fragments).
+// Best-effort static scanner for sh(...), execSync(...), exec(...), spawnSync(...) calls in JS/TS source.
+// Extracts string literals (single, double, or backtick without ${}) and static `+` concatenations of literals.
+// Variables, template ${} substitutions, function calls or any other non-literal part increment `unparsed`
+// (fail-open for those fragments, recorded under ruleId run_script.unparsed-sh).
 export function extractShCommands(code: string): { commands: string[]; unparsed: number } {
   const commands: string[] = [];
   let unparsed = 0;
   let i = 0;
   const n = code.length;
 
-  const skipString = (start: number): number => {
-    const quote = code[start];
-    let j = start + 1;
-    while (j < n) {
-      if (code[j] === '\\') { j += 2; continue; }
-      if (quote === '`' && code[j] === '$' && code[j + 1] === '{') return -1; // template expr inside -> unsupported
-      if (code[j] === quote) return j + 1;
-      j++;
-    }
-    return n;
-  };
-
   while (i < n) {
-    // Skip comments and strings in outer scope so "sh('...')" inside a comment is ignored.
     if (code[i] === '/' && code[i + 1] === '/') {
       const nl = code.indexOf('\n', i + 2);
       i = nl === -1 ? n : nl;
@@ -107,44 +102,80 @@ export function extractShCommands(code: string): { commands: string[]; unparsed:
       continue;
     }
     if (code[i] === '"' || code[i] === "'" || code[i] === '`') {
-      const next = skipString(i);
-      i = next === -1 ? skipStringLoose(code, i) : next;
+      i = skipString(code, i);
       continue;
     }
-    // Match identifier sh not preceded/followed by identifier chars or '.' (skip obj.sh).
-    if ((code[i] === 's') && code[i + 1] === 'h') {
+
+    if (/[A-Za-z_$]/.test(code[i])) {
+      let end = i + 1;
+      while (end < n && /[A-Za-z0-9_$]/.test(code[end])) end++;
+      const word = code.slice(i, end);
       const prev = i > 0 ? code[i - 1] : '';
-      const afterName = code.slice(i + 2).match(/^\s*\(/);
-      if (!/[A-Za-z0-9_$\.]/.test(prev) && afterName) {
-        let p = i + 2 + afterName[0].length; // first non-space after '('
+      let p = end;
+      while (p < n && /\s/.test(code[p])) p++;
+      if (EXEC_CALL_NAMES.has(word) && prev !== '.' && /[A-Za-z0-9_$]/.test(prev) === false && code[p] === '(') {
+        p++;
         while (p < n && /\s/.test(code[p])) p++;
-        if (code[p] === '"' || code[p] === "'" || code[p] === '`') {
-          const parsed = readLiteral(code, p);
-          if (parsed) {
-            let k = parsed.end;
-            while (k < n && /\s/.test(code[k])) k++;
-            // Only allow closing ')' or second-arg ',' after a literal; '+' or anything else means dynamic.
-            if (code[k] !== ')' && code[k] !== ',') {
-              unparsed++;
-              i = parsed.end;
-              continue;
-            }
-            commands.push(parsed.value);
-            i = parsed.end;
+        const expr = readStaticStringExpr(code, p);
+        if (expr !== null) {
+          let k = expr.end;
+          while (k < n && /\s/.test(code[k])) k++;
+          if (code[k] === ')' || (code[k] === ',' && (() => { let m = k + 1; while (m < n && /\s/.test(code[m])) m++; return code[m] === '{'; })())) {
+            commands.push(expr.value);
+            i = expr.end;
             continue;
           }
+          // Trailing `+ dynamicVar` or other non-literal operand: count once as unparsed.
           unparsed++;
-          i = skipStringLoose(code, p);
+          i = expr.end;
           continue;
         }
+        // Starts with a template containing ${} or another dynamic expression: count once and skip string if literal-start.
         unparsed++;
+        if (code[p] === '"' || code[p] === "'" || code[p] === '`') {
+          i = skipStringLoose(code, p);
+        } else {
+          i = p + 1;
+        }
+        continue;
       }
-      i += 2;
+      i = end;
       continue;
     }
     i++;
   }
   return { commands, unparsed };
+}
+
+function readStaticStringExpr(code: string, start: number): { value: string; end: number } | null {
+  const first = readLiteral(code, start);
+  if (!first) return null;
+  let value = first.value;
+  let pos = first.end;
+  const n = code.length;
+  while (true) {
+    let k = pos;
+    while (k < n && /\s/.test(code[k])) k++;
+    if (code[k] !== '+') return { value, end: pos };
+    k++;
+    while (k < n && /\s/.test(code[k])) k++;
+    const next = readLiteral(code, k);
+    if (!next) return null; // trailing `+` non-literal -> whole call is unparsed
+    value += next.value;
+    pos = next.end;
+  }
+}
+
+function skipString(code: string, start: number): number {
+  const q = code[start];
+  let j = start + 1;
+  while (j < code.length) {
+    if (code[j] === '\\') { j += 2; continue; }
+    if (q === '`' && code[j] === '$' && code[j + 1] === '{') return skipStringLoose(code, start);
+    if (code[j] === q) return j + 1;
+    j++;
+  }
+  return code.length;
 }
 
 function skipStringLoose(code: string, start: number): number {
@@ -160,16 +191,27 @@ function skipStringLoose(code: string, start: number): number {
 
 function readLiteral(code: string, start: number): { value: string; end: number } | null {
   const q = code[start];
+  if (q !== '"' && q !== "'" && q !== '`') return null;
   let j = start + 1;
   let out = '';
   while (j < code.length) {
     const ch = code[j];
     if (ch === '\\') {
       const next = code[j + 1];
-      if (next === 'n') out += '\n';
-      else if (next === 'r') out += '\r';
-      else if (next === 't') out += '\t';
-      else out += next ?? '';
+      if (next === undefined) return null;
+      if (next === '\n') { j += 2; continue; } // line continuation
+      if (next === 'x' && /^[0-9a-fA-F]{2}$/.test(code.slice(j + 2, j + 4))) {
+        out += String.fromCharCode(parseInt(code.slice(j + 2, j + 4), 16));
+        j += 4;
+        continue;
+      }
+      if (next === 'u' && /^[0-9a-fA-F]{4}$/.test(code.slice(j + 2, j + 6))) {
+        out += String.fromCharCode(parseInt(code.slice(j + 2, j + 6), 16));
+        j += 6;
+        continue;
+      }
+      const map: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', '0': '\0' };
+      out += map[next] ?? next;
       j += 2;
       continue;
     }
