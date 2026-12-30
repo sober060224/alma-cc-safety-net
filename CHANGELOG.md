@@ -1,13 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Removed
+- Removed the local Alma-port-only rule `alma.lead-multiline-positional-brief` (blocking multiline positional briefs to `alma lead spawn` / `alma lead send` without `--file`) along with its tests and docs: it is a functional-correctness guard, not a security policy. The guard now only enforces upstream CC Safety Net security policy (including user-configured upstream custom rulebooks).
+## [0.1.2] - 2026-12-30
+
 ## [0.1.2] - 2026-12-30
 
 ### Added
 - Expanded shell tool coverage to `Bash`, `PowerShell`, `pwsh`, `sh`, `zsh`, `cmd` (all case-insensitive) and command argument aliases `command` / `script` / `cmd` (string or string array).
 - Explicit path-route fallback in `src/policy-resolver.ts` for file tools or path keys upstream `E()` classifies as `unknown` (`EditFile`, `DeleteFile`, `Move`, `Rename`, `Copy`, etc.) and extra path aliases (`source`, `source_file`, `source_path`, `old_path`, `destination`, `new_path`, `target`, `dir`, `directory`, `from`, `to`, nested `edits[]`, etc.), in addition to `path`, `file_path`, `filePath`, `notebook_path`, `target_file`, `pattern`, `Glob`/`Grep` path arguments, and `apply_patch`/`Patch`.
 - `run_script` / `run_code` static extraction now covers `sh`, `execSync`, `exec`, and `spawnSync` calls and static `+` concatenation of string literals; dynamic fragments increment `run_script.unparsed-sh` and fail open (documented static-extraction runtime boundary).
-- Local Alma-port-only rule `alma.lead-multiline-positional-brief`: blocks `alma lead spawn` / `alma lead send` commands carrying a multiline positional brief without `--file` (`--file <path>` and `--file -` are allowed).
-- Added `tests/rules.test.ts` (engine-backed seam tests for all rule/tool categories, temp `CC_SAFETY_NET_HOME` user rules, project `policy.json` overrides and `rule.json` v1/v2 rulebooks including live reload, `command_tools`, all `CC_SAFETY_NET_*` level flags, and the Alma lead guard).
+- Added `tests/rules.test.ts` (engine-backed seam tests for all rule/tool categories, temp `CC_SAFETY_NET_HOME` user rules, project `policy.json` overrides and `rule.json` v1/v2 rulebooks including live reload, `command_tools`, and all `CC_SAFETY_NET_*` level flags).
 
 ### Verified
 - Verified against temporary directories that `CC_SAFETY_NET_HOME`, user `policy.json` and `rules/rule.json`, project `.cc-safety-net/policy.json` and `.cc-safety-net/rules/rule.json` (live-reloaded from disk), `command_tools`, `transparent_wrappers`, and `CC_SAFETY_NET_LEVEL` / `STRICT` / `PARANOID` / `PARANOID_RM` / `PARANOID_INTERPRETERS` / `BLOCK_ON_HOOK_FAILURE` all take effect via upstream `l()` + `z()`.

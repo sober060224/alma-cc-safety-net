@@ -49,8 +49,6 @@
 | 补丁工具 | `apply_patch`、`Patch` | `patch`、`input`（上游补丁解析器） | 上游 `patch` 路由（`E()`）+ 路径回退 |
 | 代码执行工具 | `run_script`、`run_code` | `code` 或 `script` 中 `sh(...)`、`execSync(...)`、`exec(...)`、`spawnSync(...)` 的字面量及字面量 `+` 静态拼接（支持无 `${}` 的反引号） | 每条提取出的命令串按 shell 命令检查（`auto`） |
 
-**本移植专属本地规则（不是上游规则）：**
-- **`alma.lead-multiline-positional-brief`**（在 `src/guard.ts` 实现）：拦截带**多行位置参数 brief**（引号内包含真实换行符）且**没有传 `--file`** 的 `alma lead spawn` / `alma lead send` 命令。传了 `--file <路径>` 或 `--file -` 的一律放行；单行 brief 和字面量 `\n` 转义文本也不会误伤。拦截原因会提示改用 `--file <path>` 或 `--file -`，避免多行 brief 被截断。它与上游 `custom.*` 及内置 ruleId 明确区分。
 
 ## 效果示例
 
@@ -61,7 +59,6 @@
 | `Move` 参数 `{"source": ".env", "destination": "x"}` | 拦截（`secret.basename.env`） |
 | `Write`/`Edit` 修改 `.cc-safety-net/policy.json` | 拦截（`guard.policy-config`） |
 | `run_script` 代码 `execSync("git reset " + "--hard")` | 拦截（`git.reset-hard`） |
-| `Bash` 执行 `alma lead spawn alma "第一行\n第二行"`（真实换行、无 `--file`） | 拦截（`alma.lead-multiline-positional-brief`，本地规则） |
 | `Bash` 执行 `alma lead spawn alma --file /tmp/brief.md` / `Read` 读 `README.md` | 放行 |
 
 **拦截时模型看到的固定文案**（Alma `output.cancel = true` 的硬编码返回）：

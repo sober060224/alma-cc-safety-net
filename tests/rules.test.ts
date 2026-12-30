@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readRecentAudit, writeAudit } from '../src/audit';
 import { getConfigHome } from '../src/config';
-import { createToolGuard, hasAlmaLeadMultilineBrief } from '../src/guard';
+import { createToolGuard } from '../src/guard';
 import { loadEngine } from '../src/policy-resolver';
 import { extractGuardTargets, extractShCommands } from '../src/tool-matcher';
 
@@ -262,34 +262,6 @@ describe('policy, custom rules, rulebook and environment variables (temp CC_SAFE
   });
 });
 
-describe('Alma local guard: alma lead multiline positional brief', () => {
-  test('unit matcher distinguishes multiline positional without --file', () => {
-    expect(hasAlmaLeadMultilineBrief('alma lead spawn alma "line1\nline2" --cwd /x')).toBe(true);
-    expect(hasAlmaLeadMultilineBrief('alma lead send 12 "part1\npart2"')).toBe(true);
-    expect(hasAlmaLeadMultilineBrief('alma lead spawn alma "line1\nline2" --file /tmp/brief.md')).toBe(false);
-    expect(hasAlmaLeadMultilineBrief('alma lead spawn alma "line1\nline2" --file-ignored=no --file /tmp/b.md')).toBe(false);
-    expect(hasAlmaLeadMultilineBrief('alma lead spawn alma --file -')).toBe(false);
-    expect(hasAlmaLeadMultilineBrief('alma lead spawn alma "line1\\nline2"')).toBe(false);
-    expect(hasAlmaLeadMultilineBrief('alma lead spawn alma "single line brief"')).toBe(false);
-    expect(hasAlmaLeadMultilineBrief('alma lead list')).toBe(false);
-  });
-
-  test('tool.willExecute seam denies with alma.lead-multiline-positional-brief and audits redacted', async () => {
-    const proj = makeProject();
-    const seam = await setupSeam();
-    try {
-      expect(await seam.run('Bash', { command: 'alma lead spawn alma "line1\nline2 secret=abc"', cwd: proj })).toBe(true);
-      const audit = seam.audit().find((r) => r.ruleId === 'alma.lead-multiline-positional-brief');
-      expect(audit).toBeTruthy();
-      expect(audit!.decision).toBe('deny');
-      expect(seam.notices.some((n) => n.includes('alma.lead-multiline-positional-brief'))).toBe(true);
-      // Negative cases via seam
-      expect(await seam.run('Bash', { command: 'alma lead spawn alma --file /tmp/brief.md', cwd: proj })).toBe(false);
-      expect(await seam.run('Bash', { command: 'alma lead spawn alma --file -', cwd: proj })).toBe(false);
-      expect(await seam.run('Bash', { command: 'alma lead spawn alma "single-line task"', cwd: proj })).toBe(false);
-    } finally { seam.close(); }
-  });
-});
 
 describe('upstream blocked-command and secret-protection rule families (engine-backed)', () => {
   test('representative families from official docs all deny through the plugin seam', async () => {

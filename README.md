@@ -49,8 +49,6 @@ Every upstream rule family documented in the [official docs](https://github.com/
 | Patch tools | `apply_patch`, `Patch` | `patch`, `input` (upstream patch parser) | Upstream `patch` route (`E()`) plus path fallback |
 | Code-execution tools | `run_script`, `run_code` | `code` or `script`: static string literals and `+` concatenation of literals in `sh(...)`, `execSync(...)`, `exec(...)`, `spawnSync(...)` (backticks without `${}` supported) | Each extracted string checked as a shell command (`auto`) |
 
-**Local rule — Alma port only (NOT an upstream CC Safety Net rule):**
-- **`alma.lead-multiline-positional-brief`** (implemented in `src/guard.ts`): denies shell commands that call `alma lead spawn` or `alma lead send` with a **multiline positional brief** (a real newline inside a quoted positional argument) and **without `--file`**. `alma lead spawn ... --file <path>` and `--file -` are allowed, as are single-line positional briefs and literal `\n` text escapes. Reason given: write the brief to a file and pass `--file <path>` or `--file -` so multiline briefs are not truncated. This is a local port guard and is clearly distinct from upstream `custom.*` or built-in ruleIds.
 
 ## Demo
 
@@ -62,7 +60,6 @@ Every upstream rule family documented in the [official docs](https://github.com/
 | `Write` / `Edit` `.cc-safety-net/policy.json` | Cancelled (`guard.policy-config`) |
 | `apply_patch` adding `.env` | Cancelled (`secret.basename.env`) |
 | `run_script` code `execSync("git reset " + "--hard")` | Cancelled (`git.reset-hard`) |
-| `Bash` `alma lead spawn alma "part1\npart2"` (real newline, no `--file`) | Cancelled (`alma.lead-multiline-positional-brief`, local rule) |
 | `Bash` `alma lead spawn alma --file /tmp/brief.md` / `Read` `README.md` / `echo hello` | Allowed |
 
 **What the model actually sees on a block** (Alma's fixed message for `output.cancel = true`):

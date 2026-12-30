@@ -38,30 +38,6 @@ export function createToolGuard(deps: GuardDeps) {
     }
     if (extracted.targets.length === 0) return;
 
-    // Alma-port-specific local guard: `alma lead spawn/send` with a multiline positional brief
-    // and no --file. Multi-line positional briefs get truncated at the first real newline.
-    for (const t of extracted.targets) {
-      if (t.kind === 'command' && hasAlmaLeadMultilineBrief(t.command)) {
-        const ruleId = 'alma.lead-multiline-positional-brief';
-        const reason = 'alma lead spawn/send called with a multiline positional brief and without --file; write the brief to a file and pass --file <path> (or --file -) so the full brief is preserved.';
-        const redactedReason = redactWithEngine(deps, reason);
-        deps.audit({
-          time: new Date().toISOString(),
-          tool: toolName,
-          command: summarizeCommand(redactWithEngine(deps, t.command)),
-          decision: 'deny',
-          ruleId,
-          reason: redactedReason,
-          cwd,
-          cwdSource,
-        });
-        output.cancel = true;
-        deps.logger?.warn?.(`CC Safety Net BLOCKED (${ruleId}): ${redactedReason}`);
-        try { deps.notify?.(redactWithEngine(deps, `Blocked ${toolName} [${ruleId}]: ${redactedReason}`), 'warning'); } catch { /* best effort */ }
-        return;
-      }
-    }
-
     let redact: (s: string) => string = localRedact;
     for (const target of extracted.targets) {
       let outcome;
@@ -136,76 +112,3 @@ function safeJson(redact: ((s: string) => string) | undefined, args: Record<stri
   }
 }
 
-function redactWithEngine(deps: GuardDeps, text: string): string {
-  try { return deps.getEngine().redact(text); } catch { return localRedact(text); }
-}
-
-// Tokenize command lines into words (preserving newlines inside quotes) and shell operators.
-export function tokenizeShellWords(command: string): string[] {
-  const tokens: string[] = [];
-  let cur = '';
-  let hasCur = false;
-  let i = 0;
-  const n = command.length;
-  while (i < n) {
-    const ch = command[i];
-    if (ch === ' ' || ch === '\t') {
-      if (hasCur) { tokens.push(cur); cur = ''; hasCur = false; }
-      i++;
-      continue;
-    }
-    if (ch === '\n' || ch === '\r') {
-      if (hasCur) { tokens.push(cur); cur = ''; hasCur = false; }
-      tokens.push('\n');
-      i++;
-      continue;
-    }
-    if (ch === ';' || ch === '|' || ch === '&') {
-      if (hasCur) { tokens.push(cur); cur = ''; hasCur = false; }
-      tokens.push(ch);
-      i++;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      hasCur = true;
-      i++;
-      while (i < n && command[i] !== ch) {
-        if (ch !== "'" && command[i] === '\\' && i + 1 < n) {
-          const next = command[i + 1];
-          cur += next;
-          i += 2;
-          continue;
-        }
-        cur += command[i];
-        i++;
-      }
-      i++;
-      continue;
-    }
-    hasCur = true;
-    cur += ch;
-    i++;
-  }
-  if (hasCur) tokens.push(cur);
-  return tokens;
-}
-
-export function hasAlmaLeadMultilineBrief(command: string): boolean {
-  const tokens = tokenizeShellWords(command);
-  for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i] !== 'alma') continue;
-    if (tokens[i + 1] !== 'lead') continue;
-    const sub = tokens[i + 2];
-    if (sub !== 'spawn' && sub !== 'send') continue;
-    let hasFileFlag = false;
-    let hasMultilinePositional = false;
-    for (let j = i + 3; j < tokens.length && tokens[j] !== ';' && tokens[j] !== '|' && tokens[j] !== '&' && tokens[j] !== '\n'; j++) {
-      const tok = tokens[j];
-      if (tok === '--file' || tok.startsWith('--file=')) hasFileFlag = true;
-      else if (tok.startsWith('-')) { /* option flag */ }
-      else if (tok.includes('\n') || tok.includes('\r')) hasMultilinePositional = true;
-    }
-    if (hasMultilinePositional && !hasFileFlag) return true;
-  }
-  return false;
-}
