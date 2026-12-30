@@ -155,7 +155,7 @@ describe('guard with real vendored cc-safety-net v2.12.7 engine', () => {
     // find chat.message.willSend via activate mock? Test pure helpers directly:
     expect(extractUserPrompt('[Message sent-at: 2026-12-30]\n/cc-safety-net logs')).toBe('/cc-safety-net logs');
     expect(buildSlashPrompt('/cc-safety-net logs', dir, 'guide')).toContain('audit.jsonl');
-  });
+  }, 30000); // spawns a bun subprocess; slow on Windows
 });
 
 describe('plugin entry tool.willExecute seam', () => {
@@ -270,7 +270,7 @@ describe('fail-open correctness (ticket #3)', () => {
     const persisted = fs.readFileSync(path.join(dir, 'audit.jsonl'), 'utf8') + fs.readFileSync(path.join(dir, 'last-decision.json'), 'utf8');
     expect(persisted).not.toContain('my-plain-token-1234567890');
     expect(persisted).not.toContain('sk-faketestkey1234567890abcdef');
-  });
+  }, 30000); // spawns a bun subprocess; slow on Windows
 
   test('fail-open audit uses engine redactor when evaluation throws after engine load', async () => {
     const engine = await getEngine();
