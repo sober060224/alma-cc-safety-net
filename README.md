@@ -7,7 +7,7 @@
 [![CI](https://github.com/sober060224/alma-cc-safety-net/actions/workflows/ci.yml/badge.svg)](https://github.com/sober060224/alma-cc-safety-net/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sober060224/alma-cc-safety-net)](https://github.com/sober060224/alma-cc-safety-net/releases)
 [![License: MIT](https://img.shields.io/github/license/sober060224/alma-cc-safety-net)](LICENSE)
-[![Alma](https://img.shields.io/badge/Alma-%3E%3D0.1.0-8b5cf6)](manifest.json)
+Alma >= 0.1.0
 
 > **NOTE — Community port:** This is an independent, unofficial Alma port of [**cc-safety-net**](https://github.com/kenryu42/cc-safety-net) by **J Liew** (MIT). The upstream v2.12.7 engine is vendored unmodified under `vendor/cc-safety-net/`; this plugin hooks Alma's `tool.willExecute` event and invokes upstream's core pipeline (`E`, `l`, `Lt`, `p`, `z`, `ue`, `te` from the engine chunks), so all upstream built-in rule families, policies, custom rulebooks, and environment flags run the exact upstream code.
 
@@ -120,9 +120,9 @@ curl -X POST http://127.0.0.1:23001/api/plugins/execute-command \
   -d '{"commandId":"alma-cc-safety-net.status","args":[]}'
 ```
 
-- **`/cc-safety-net` prompt rewrite** — not a native slash command. The plugin matches the outgoing message in `chat.message.willSend` with `^[/@$]cc-safety-net(?:\b|:)` and rewrites the prompt before it reaches the model:
+- **`/cc-safety-net` prompt rewrite** — not a native slash command. The plugin matches the outgoing message in `chat.message.willSend` with `^[/@$]cc-safety-net(?:\b|:)/i` and rewrites the prompt before it reaches the model:
   - `/cc-safety-net` (or any argument other than the ones below) sends a usage guide built from the bundled upstream reference.
-  - `/cc-safety-net logs` and `/cc-safety-net audit` are equivalent: both ask the model to read `<stateDir>/audit.jsonl` and summarize the most recent entries.
+  - `/cc-safety-net logs` and `/cc-safety-net audit` are equivalent: both ask the model to read `<stateDir>/audit.jsonl` and summarize the most recent 15 entries.
 
 ## Configuration
 
@@ -139,6 +139,7 @@ All official upstream environment variables work because the plugin invokes the 
 | `CC_SAFETY_NET_WORKTREE` | `1` or `true` relaxes local-discard git rules inside a confirmed linked git worktree. |
 | `CC_SAFETY_NET_PROJECT_TIGHTEN_ONLY` | `1`/`true` only allows project policy to tighten, never weaken, user policy. |
 | `CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE` | `1` or `true` switches hook/engine failures (not explicit denies) from fail-open to fail-closed. |
+| `CC_SAFETY_NET_AUDIT_HOME` | Redirects the upstream engine's audit home (`<CC_SAFETY_NET_AUDIT_HOME>/.cc-safety-net/logs`). It has no effect on this plugin's own audit because `getSessionId: () => null` disables upstream session logging; plugin audit always stays in `context.storagePath/audit.jsonl`. |
 
 Legacy `SAFETY_NET_*` aliases and `CC_SAFETY_NET_AUDIT_SCOPE` / `CC_SAFETY_NET_DEBUG` are read by upstream `l()` directly as well.
 
@@ -160,7 +161,7 @@ Legacy `SAFETY_NET_*` aliases and `CC_SAFETY_NET_AUDIT_SCOPE` / `CC_SAFETY_NET_D
 |---|---|---|---|
 | Shell commands | `Bash`, `PowerShell`, `pwsh`, `sh`, `zsh`, `cmd` (plus `BASH`, `PWSH`, etc.) | `command`, `script`, `cmd` (string or array of strings) | Upstream command analysis (`auto` for `Bash`/`cmd`, `powershell` for PowerShell/pwsh, `posix` for sh/zsh) |
 | File/path tools — upstream native routes | `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `EditHashline`, `WriteFile`, `ReadFile`, `ReplaceFileContent`, `LS`, `ListDir`, `Glob`, `Grep` | `path`, `file_path`, `filePath`, `notebook_path`, `target_file`, `destination`, `edits[].file_path` (engine keys); `Glob` checks `pattern` and `path`; `Grep` checks `path` (`pattern` is a search regex, not a path) | Upstream `E()` route (`path` / `glob` / `grep`) |
-| File/path tools — explicit fallback | `EditFile`, `DeleteFile`, `Move`, `Rename`, `Copy`, and any other non-shell tool | Standard keys plus `source`, `source_file`, `source_path`, `old_path`, `oldpath`, `destination`, `destination_path`, `new_path`, `target`, `target_path`, `dir`, `directory`, `dirpath`, `from`, `to`, and nested `edits[]` path fields | Primary `E()` route first; if `allow` and route is not `path`, each extra path candidate is re-checked via upstream `path` route |
+| File/path tools — explicit fallback | `EditFile`, `DeleteFile`, `Move`, `Rename`, `Copy`, and any other non-shell tool | Standard keys plus `source`, `source_file`, `source_path`, `old_path`, `oldpath`, `destination`, `destination_path`, `new_path`, `target`, `target_path`, `dir`, `directory`, `dirpath`, `from`, `to`, `files`, `paths`, and nested `edits[]` path fields | Primary `E()` route first; if `allow` and route is not `path`, each extra path candidate is re-checked via upstream `path` route |
 | Patch tools | `apply_patch`, `Patch` | `patch`, `input` (upstream patch parser) | Upstream `patch` route (`E()`) plus path fallback |
 | Code-execution tools | `run_script`, `run_code` | `code` or `script`: static string literals and `+` concatenation of literals in `sh(...)`, `execSync(...)`, `exec(...)`, `spawnSync(...)` (backticks without `${}` supported), plus literal `alma("subcmd")` reconstructed as `alma subcmd` | Each extracted string checked as a shell command (`auto`) |
 

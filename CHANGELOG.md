@@ -1,9 +1,18 @@
 # Changelog
+
+## [0.1.6] - 2026-12-31
+
+### Docs
+- Fixed README (EN/ZH) nits: added `files` and `paths` to the explicit fallback key list, added the `/i` flag to the `/cc-safety-net` regex, documented "most recent 15 entries" for `/cc-safety-net logs` and `/cc-safety-net audit`, replaced the self-linking Alma badge with plain text, and documented `CC_SAFETY_NET_AUDIT_HOME` (explaining why it does not affect plugin audit).
+- CHANGELOG hygiene: added the blank line after the heading and unified on American spelling (`behavior`).
+- No runtime behavior change.
+
 ## [0.1.5] - 2026-12-30
+
 ### Docs and repo hygiene
 - Rewrote `README.md` and `README.zh-CN.md` with identical section order: Features summary plus collapsible rule-family table, aligned Demo, unified Install options, new Usage section (only `status` is a registered command; `/cc-safety-net` is a prompt rewrite in `chat.message.willSend`; `logs` and `audit` are equivalent), configuration accuracy fixes, double-OS CI description, and Credits/License.
 - Stopped tracking local agent docs (`AGENTS.md`, `docs/adr`).
-- No runtime behaviour change.
+- No runtime behavior change.
 
 ## [0.1.4] - 2026-12-30
 
@@ -14,6 +23,7 @@
 - CI now also runs on `v*` tag pushes and runs build + tests on a matrix of `ubuntu-latest` and `windows-latest`, with a cross-platform `manifest.json` vs `package.json` (and tag) version consistency check.
 - Committed engineering `AGENTS.md` (build/test, vendor rules, audit behavior, parallel-ticket merge assertion checks) and `docs/adr/` (0001–0003 updated to match current code); removed stale local-only pointers. Kept `GLOSSARY.md` and `docs/agents/` local-only via `.git/info/exclude`.
 - Deleted local merged branch `feat/review-fixes-20261230` (`git branch -d`).
+
 ## [0.1.3] - 2026-12-30
 
 ### Added

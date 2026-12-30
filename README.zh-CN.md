@@ -7,7 +7,7 @@
 [![CI](https://github.com/sober060224/alma-cc-safety-net/actions/workflows/ci.yml/badge.svg)](https://github.com/sober060224/alma-cc-safety-net/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sober060224/alma-cc-safety-net)](https://github.com/sober060224/alma-cc-safety-net/releases)
 [![License: MIT](https://img.shields.io/github/license/sober060224/alma-cc-safety-net)](LICENSE)
-[![Alma](https://img.shields.io/badge/Alma-%3E%3D0.1.0-8b5cf6)](manifest.json)
+Alma >= 0.1.0
 
 > **说明 — 社区移植：** 这是 [**cc-safety-net**](https://github.com/kenryu42/cc-safety-net)（作者 **J Liew**，MIT 许可）的非官方社区移植版。上游 v2.12.7 引擎原样放在 `vendor/cc-safety-net/` 下；本插件挂钩 Alma 的 `tool.willExecute` 事件，直接调用上游引擎核心管线（`E`、`l`、`Lt`、`p`、`z`、`ue`、`te`），因此上游所有内置规则族、`policy.json`、自定义规则集（rulebook）和环境变量开关跑的都是上游原版逻辑。
 
@@ -120,9 +120,9 @@ curl -X POST http://127.0.0.1:23001/api/plugins/execute-command \
   -d '{"commandId":"alma-cc-safety-net.status","args":[]}'
 ```
 
-- **`/cc-safety-net` 提示词改写** — 不是宿主原生 slash 命令。插件在 `chat.message.willSend` 中用正则 `^[/@$]cc-safety-net(?:\b|:)` 匹配待发送的消息，并在到达模型前改写 prompt：
+- **`/cc-safety-net` 提示词改写** — 不是宿主原生 slash 命令。插件在 `chat.message.willSend` 中用正则 `^[/@$]cc-safety-net(?:\b|:)/i` 匹配待发送的消息，并在到达模型前改写 prompt：
   - `/cc-safety-net`（或下面两种之外的任意参数）返回基于内置上游参考文档的使用指南。
-  - `/cc-safety-net logs` 与 `/cc-safety-net audit` 等价：都会让模型读取 `<stateDir>/audit.jsonl` 并总结最近审计记录。
+  - `/cc-safety-net logs` 与 `/cc-safety-net audit` 等价：都会让模型读取 `<stateDir>/audit.jsonl` 并总结最近 15 条审计记录。
 
 ## 配置
 
@@ -139,6 +139,7 @@ curl -X POST http://127.0.0.1:23001/api/plugins/execute-command \
 | `CC_SAFETY_NET_WORKTREE` | `1` 或 `true` 在已确认的 linked git worktree 内放宽本地丢弃类 git 规则。 |
 | `CC_SAFETY_NET_PROJECT_TIGHTEN_ONLY` | `1`/`true` 时项目策略只能收紧、不能放宽用户策略。 |
 | `CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE` | `1` 或 `true` 把钩子/引擎异常（不包括明确 `deny`）从 fail-open 改为 fail-closed。 |
+| `CC_SAFETY_NET_AUDIT_HOME` | 重定向上游引擎自身的审计根目录（`<CC_SAFETY_NET_AUDIT_HOME>/.cc-safety-net/logs`）。对本插件审计无影响：本插件固定传 `getSessionId: () => null` 关闭上游会话日志，审计只写入 `context.storagePath/audit.jsonl`。 |
 
 旧版 `SAFETY_NET_*` 别名以及 `CC_SAFETY_NET_AUDIT_SCOPE` / `CC_SAFETY_NET_DEBUG` 同样由上游 `l()` 直接读取。
 
@@ -160,7 +161,7 @@ curl -X POST http://127.0.0.1:23001/api/plugins/execute-command \
 |---|---|---|---|
 | Shell 命令 | `Bash`、`PowerShell`、`pwsh`、`sh`、`zsh`、`cmd`（含 `BASH`、`PWSH` 等大小写变体） | `command`、`script`、`cmd`（字符串或字符串数组） | 上游命令分析（`Bash`/`cmd` 用 `auto`，PowerShell/pwsh 用 `powershell`，sh/zsh 用 `posix`） |
 | 文件/路径工具 — 上游原生路由 | `Read`、`Write`、`Edit`、`MultiEdit`、`NotebookEdit`、`EditHashline`、`WriteFile`、`ReadFile`、`ReplaceFileContent`、`LS`、`ListDir`、`Glob`、`Grep` | `path`、`file_path`、`filePath`、`notebook_path`、`target_file`、`destination`、`edits[].file_path` 等引擎键；`Glob` 查 `pattern` 与 `path`；`Grep` 查 `path`（`pattern` 是搜索正则，不是路径） | 上游 `E()` 分类路由（`path` / `glob` / `grep`） |
-| 文件/路径工具 — 显式路径回退 | `EditFile`、`DeleteFile`、`Move`、`Rename`、`Copy` 以及其余非 shell 工具 | 上述标准键加 `source`、`source_file`、`source_path`、`old_path`、`oldpath`、`destination`、`destination_path`、`new_path`、`target`、`target_path`、`dir`、`directory`、`dirpath`、`from`、`to` 及嵌套 `edits[]` 路径字段 | 先走上游 `E()` 路由；若放行且路由非 `path`，把额外路径值逐一交给上游 `path` 路由复核 |
+| 文件/路径工具 — 显式路径回退 | `EditFile`、`DeleteFile`、`Move`、`Rename`、`Copy` 以及其余非 shell 工具 | 上述标准键加 `source`、`source_file`、`source_path`、`old_path`、`oldpath`、`destination`、`destination_path`、`new_path`、`target`、`target_path`、`dir`、`directory`、`dirpath`、`from`、`to`、`files`、`paths` 及嵌套 `edits[]` 路径字段 | 先走上游 `E()` 路由；若放行且路由非 `path`，把额外路径值逐一交给上游 `path` 路由复核 |
 | 补丁工具 | `apply_patch`、`Patch` | `patch`、`input`（上游补丁解析器） | 上游 `patch` 路由（`E()`）+ 路径回退 |
 | 代码执行工具 | `run_script`、`run_code` | `code` 或 `script` 中裸调用 `sh(...)`、`execSync(...)`、`exec(...)`、`spawnSync(...)` 的字面量及字面量 `+` 静态拼接（支持无 `${}` 的反引号），以及 `alma("subcmd")` 字面量（还原为 `alma subcmd`） | 每条提取出的命令串按 shell 命令检查（`auto`） |
 
