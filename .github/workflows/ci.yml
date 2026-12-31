@@ -17,11 +17,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.4.4'
       - name: Check version consistency
         run: |
           bun -e "const fs=require('fs');const m=JSON.parse(fs.readFileSync('manifest.json','utf8')).version;const p=JSON.parse(fs.readFileSync('package.json','utf8')).version;if(m!==p){console.error('version mismatch',m,p);process.exit(1)}const ref=process.env.GITHUB_REF||'';if(ref.startsWith('refs/tags/v')&&m!==ref.slice(11)){console.error('tag/version mismatch',ref,m);process.exit(1)}console.log('version ok:',m)"
       - name: Build plugin entry
         run: bun run build
       - name: Run unit tests
-        run: bun test
+        run: bun run test

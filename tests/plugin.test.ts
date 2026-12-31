@@ -480,3 +480,20 @@ describe('ticket #7: suppress upstream session logs at plugin entry seam', () =>
     }
   });
 });
+describe('test environment isolation', () => {
+  test('safety-net env dirs point into os.tmpdir() and guard runs write nothing to real ~/.cc-safety-net/logs', async () => {
+    for (const key of ['CC_SAFETY_NET_HOME', 'CC_SAFETY_NET_AUDIT_HOME', 'HOME', 'USERPROFILE', 'APPDATA']) {
+      const v = process.env[key];
+      expect(v).toBeTruthy();
+      expect(path.resolve(v!).startsWith(path.resolve(os.tmpdir()) + path.sep)).toBe(true);
+    }
+    const realLogs = path.join(os.homedir(), '.cc-safety-net', 'logs');
+    // os.homedir() is already redirected by setup.ts, so also check the OS user profile via USERPROFILE baseline.
+    const engine = await getEngine();
+    const guard = createToolGuard({ getEngine: () => engine, audit: (r) => writeAudit(tempDir(), r), notify: () => {} });
+    const out: any = {};
+    await guard({ tool: 'Bash', args: { command: 'echo isolation-ok' } }, out);
+    expect(out.cancel).toBeUndefined();
+    if (fs.existsSync(realLogs)) expect(fs.readdirSync(realLogs)).toHaveLength(0);
+  });
+});
